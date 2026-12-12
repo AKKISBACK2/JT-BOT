@@ -1,12 +1,10 @@
 
 /**
- * JT-BOT | Discord Bot + Dashboard API
+ * JT-BOT 🚀
  * Discord.js v14 + Express + SQLite
  */
 
 require("dotenv").config();
-const fs = require("fs");
-const path = require("path");
 
 const {
   Client,
@@ -32,9 +30,9 @@ const express = require("express");
 const cors = require("cors");
 const Database = require("better-sqlite3");
 
-// ==============================
+// =====================================
 // ⚙️ CONFIGURATION
-// ==============================
+// =====================================
 
 const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
@@ -43,18 +41,13 @@ const DASHBOARD_TOKEN = process.env.DASHBOARD_TOKEN || "";
 const PORT = process.env.PORT || 3000;
 
 if (!TOKEN || !CLIENT_ID) {
-  console.error("❌ Missing DISCORD_TOKEN or CLIENT_ID in environment variables.");
+  console.error("❌ Missing DISCORD_TOKEN or CLIENT_ID!");
   process.exit(1);
 }
 
-const OWNER_IDS = (process.env.BOT_OWNER_IDS || "")
-  .split(",")
-  .map(id => id.trim())
-  .filter(Boolean);
-
-// ==============================
+// =====================================
 // 🤖 DISCORD CLIENT
-// ==============================
+// =====================================
 
 const client = new Client({
   intents: [
@@ -71,15 +64,23 @@ const client = new Client({
   ]
 });
 
-// ==============================
-// 🗄️ DATABASE
-// ==============================
+// =====================================
+// 🗄️ DATABASE — FIXED FOR RENDER
+// =====================================
 
-const db = new Database(
-  process.env.DATABASE_PATH || "./data/bot.sqlite"
-);
+// Database is created directly in the project root.
+// No missing ./data directory is required.
+
+const databasePath = "./bot.sqlite";
+const db = new Database(databasePath);
 
 db.pragma("journal_mode = WAL");
+
+console.log("✅ Database connected successfully!");
+
+// =====================================
+// 📋 DATABASE TABLES
+// =====================================
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS warnings (
@@ -135,14 +136,15 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 `);
 
-// ==============================
-// 🧰 DATABASE HELPERS
-// ==============================
+// =====================================
+// 🧰 HELPERS
+// =====================================
 
 function getSetting(guildId, key) {
-  return db.prepare(
-    "SELECT value FROM settings WHERE guild_id = ? AND key = ?"
-  ).get(guildId, key)?.value || null;
+  return db.prepare(`
+    SELECT value FROM settings
+    WHERE guild_id = ? AND key = ?
+  `).get(guildId, key)?.value || null;
 }
 
 function setSetting(guildId, key, value) {
@@ -161,15 +163,6 @@ function getBalance(guildId, userId) {
   `).get(guildId, userId)?.balance || 0;
 }
 
-function addCoins(guildId, userId, amount) {
-  db.prepare(`
-    INSERT INTO economy (guild_id, user_id, balance)
-    VALUES (?, ?, ?)
-    ON CONFLICT(guild_id, user_id)
-    DO UPDATE SET balance = balance + excluded.balance
-  `).run(guildId, userId, amount);
-}
-
 function isStaff(member) {
   return member.permissions.has(PermissionFlagsBits.ManageGuild) ||
     member.permissions.has(PermissionFlagsBits.Administrator);
@@ -180,7 +173,8 @@ function successEmbed(title, description) {
     .setColor(0x2ecc71)
     .setTitle(`✅ ${title}`)
     .setDescription(description)
-    .setTimestamp();
+    .setTimestamp()
+    .setFooter({ text: "JT-BOT System" });
 }
 
 function errorEmbed(description) {
@@ -191,15 +185,15 @@ function errorEmbed(description) {
     .setTimestamp();
 }
 
-// ==============================
+// =====================================
 // 📜 SLASH COMMANDS
-// ==============================
+// =====================================
 
 const commands = [
 
   new SlashCommandBuilder()
     .setName("setup")
-    .setDescription("⚙️ عرض حالة إعداد البوت"),
+    .setDescription("⚙️ عرض دليل إعداد البوت"),
 
   new SlashCommandBuilder()
     .setName("ticket-panel")
@@ -208,12 +202,12 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName("application-panel")
-    .setDescription("📝 إنشاء لوحة التقديمات")
+    .setDescription("📝 إنشاء لوحة التقديم")
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
 
   new SlashCommandBuilder()
     .setName("warn")
-    .setDescription("⚠️ إعطاء عضو تحذير")
+    .setDescription("⚠️ تحذير عضو")
     .addUserOption(option =>
       option.setName("member")
         .setDescription("العضو")
@@ -241,7 +235,7 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName("balance")
-    .setDescription("💰 عرض رصيدك أو رصيد عضو")
+    .setDescription("💰 عرض الرصيد")
     .addUserOption(option =>
       option.setName("member")
         .setDescription("العضو")
@@ -249,11 +243,11 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName("daily")
-    .setDescription("🎁 استلام مكافأتك اليومية"),
+    .setDescription("🎁 المكافأة اليومية"),
 
   new SlashCommandBuilder()
     .setName("leaderboard")
-    .setDescription("🏆 أغنى أعضاء السيرفر"),
+    .setDescription("🏆 قائمة أغنى الأعضاء"),
 
   new SlashCommandBuilder()
     .setName("event")
@@ -269,33 +263,33 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName("tempvoice-setup")
-    .setDescription("🔊 تحديد قناة إنشاء الرومات المؤقتة")
+    .setDescription("🔊 إعداد الرومات الصوتية المؤقتة")
     .addChannelOption(option =>
       option.setName("channel")
-        .setDescription("القناة الصوتية")
+        .setDescription("قناة إنشاء الرومات")
         .addChannelTypes(ChannelType.GuildVoice)
         .setRequired(true))
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels),
 
   new SlashCommandBuilder()
     .setName("stats")
-    .setDescription("📊 إحصائيات البوت والسيرفر"),
+    .setDescription("📊 إحصائيات البوت"),
 
   new SlashCommandBuilder()
     .setName("help")
-    .setDescription("📚 عرض قائمة أوامر البوت")
+    .setDescription("📚 قائمة الأوامر")
 
 ].map(command => command.toJSON());
 
-// ==============================
+// =====================================
 // 🚀 REGISTER COMMANDS
-// ==============================
+// =====================================
 
 async function registerCommands() {
   const rest = new REST({ version: "10" }).setToken(TOKEN);
 
   try {
-    console.log("🔄 Registering slash commands...");
+    console.log("🔄 Registering commands...");
 
     if (GUILD_ID) {
       await rest.put(
@@ -309,22 +303,22 @@ async function registerCommands() {
       );
     }
 
-    console.log(`✅ Registered ${commands.length} slash commands.`);
+    console.log(`✅ Registered ${commands.length} commands.`);
   } catch (error) {
-    console.error("❌ Command registration error:", error);
+    console.error("❌ Command registration failed:", error);
   }
 }
 
-// ==============================
+// =====================================
 // 🟢 BOT READY
-// ==============================
+// =====================================
 
 client.once(Events.ClientReady, async readyClient => {
   console.log(`🤖 Logged in as ${readyClient.user.tag}`);
 
   readyClient.user.setPresence({
     activities: [{
-      name: "🎫 Tickets | 📝 Applications | ⚙️ JT-BOT",
+      name: "🎫 Tickets | 📝 Applications | JT-BOT",
       type: ActivityType.Watching
     }],
     status: "online"
@@ -333,9 +327,9 @@ client.once(Events.ClientReady, async readyClient => {
   await registerCommands();
 });
 
-// ==============================
-// 🎫 CREATE TICKET
-// ==============================
+// =====================================
+// 🎫 TICKET CREATION
+// =====================================
 
 async function createTicket(interaction) {
   const guild = interaction.guild;
@@ -347,46 +341,49 @@ async function createTicket(interaction) {
   `).get(guild.id, user.id);
 
   if (existing) {
-    const channel = guild.channels.cache.get(existing.channel_id);
+    const existingChannel = guild.channels.cache.get(existing.channel_id);
 
-    if (channel) {
+    if (existingChannel) {
       return interaction.reply({
-        content: `⚠️ لديك تذكرة مفتوحة بالفعل: ${channel}`,
+        content: `⚠️ لديك تذكرة مفتوحة بالفعل: ${existingChannel}`,
         ephemeral: true
       });
     }
 
-    db.prepare(
-      "UPDATE tickets SET status = 'closed' WHERE channel_id = ?"
-    ).run(existing.channel_id);
+    db.prepare(`
+      UPDATE tickets SET status = 'closed'
+      WHERE channel_id = ?
+    `).run(existing.channel_id);
   }
 
   const categoryId = getSetting(guild.id, "ticket_category");
 
-  const permissionOverwrites = [
-    {
-      id: guild.id,
-      deny: [PermissionFlagsBits.ViewChannel]
-    },
-    {
-      id: user.id,
-      allow: [
-        PermissionFlagsBits.ViewChannel,
-        PermissionFlagsBits.SendMessages,
-        PermissionFlagsBits.ReadMessageHistory
-      ]
-    }
-  ];
-
   const channel = await guild.channels.create({
-    name: `ticket-${user.username}`.toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 90),
+    name: `ticket-${user.username}`
+      .toLowerCase()
+      .replace(/[^a-z0-9-]/g, "-")
+      .slice(0, 90),
     type: ChannelType.GuildText,
     parent: categoryId || undefined,
-    permissionOverwrites
+    permissionOverwrites: [
+      {
+        id: guild.id,
+        deny: [PermissionFlagsBits.ViewChannel]
+      },
+      {
+        id: user.id,
+        allow: [
+          PermissionFlagsBits.ViewChannel,
+          PermissionFlagsBits.SendMessages,
+          PermissionFlagsBits.ReadMessageHistory
+        ]
+      }
+    ]
   });
 
   db.prepare(`
-    INSERT INTO tickets (guild_id, channel_id, user_id, created_at)
+    INSERT INTO tickets
+    (guild_id, channel_id, user_id, created_at)
     VALUES (?, ?, ?, ?)
   `).run(guild.id, channel.id, user.id, Date.now());
 
@@ -394,7 +391,9 @@ async function createTicket(interaction) {
     .setColor(0x3498db)
     .setTitle("🎫 تذكرة الدعم الفني")
     .setDescription(
-      `مرحباً ${user}!\n\nاكتب مشكلتك وسيقوم فريق الإدارة بمساعدتك.\n\n🔒 لإغلاق التذكرة اضغط الزر أدناه.`
+      `مرحباً ${user}!\n\n` +
+      "اكتب مشكلتك وسيقوم فريق الدعم بمساعدتك.\n\n" +
+      "🔒 اضغط الزر أدناه لإغلاق التذكرة."
     )
     .setFooter({ text: "JT-BOT Support System" })
     .setTimestamp();
@@ -419,58 +418,41 @@ async function createTicket(interaction) {
   });
 }
 
-// ==============================
+// =====================================
 // 📝 APPLICATION MODAL
-// ==============================
+// =====================================
 
 async function showApplicationModal(interaction) {
   const modal = new ModalBuilder()
     .setCustomId("application_submit")
     .setTitle("📝 نموذج التقديم");
 
-  const age = new TextInputBuilder()
-    .setCustomId("age")
-    .setLabel("كم عمرك؟")
-    .setStyle(TextInputStyle.Short)
-    .setRequired(true)
-    .setMaxLength(3);
+  const fields = [
+    ["age", "كم عمرك؟", TextInputStyle.Short, 3],
+    ["experience", "ما خبرتك؟", TextInputStyle.Paragraph, 1000],
+    ["reason", "لماذا تريد الانضمام للفريق؟", TextInputStyle.Paragraph, 1000],
+    ["activity", "كم ساعة تستطيع التواجد؟", TextInputStyle.Short, 100]
+  ];
 
-  const experience = new TextInputBuilder()
-    .setCustomId("experience")
-    .setLabel("ما خبرتك؟")
-    .setStyle(TextInputStyle.Paragraph)
-    .setRequired(true)
-    .setMaxLength(1000);
+  for (const [id, label, style, maxLength] of fields) {
+    const input = new TextInputBuilder()
+      .setCustomId(id)
+      .setLabel(label)
+      .setStyle(style)
+      .setRequired(true)
+      .setMaxLength(maxLength);
 
-  const reason = new TextInputBuilder()
-    .setCustomId("reason")
-    .setLabel("لماذا تريد الانضمام للفريق؟")
-    .setStyle(TextInputStyle.Paragraph)
-    .setRequired(true)
-    .setMaxLength(1000);
-
-  const activity = new TextInputBuilder()
-    .setCustomId("activity")
-    .setLabel("كم ساعة تستطيع التواجد؟")
-    .setStyle(TextInputStyle.Short)
-    .setRequired(true)
-    .setMaxLength(100);
-
-  const row = field => new ActionRowBuilder().addComponents(field);
-
-  modal.addComponents(
-    row(age),
-    row(experience),
-    row(reason),
-    row(activity)
-  );
+    modal.addComponents(
+      new ActionRowBuilder().addComponents(input)
+    );
+  }
 
   await interaction.showModal(modal);
 }
 
-// ==============================
+// =====================================
 // 🎮 INTERACTIONS
-// ==============================
+// =====================================
 
 client.on(Events.InteractionCreate, async interaction => {
   try {
@@ -509,12 +491,15 @@ client.on(Events.InteractionCreate, async interaction => {
           });
         }
 
-        db.prepare(
-          "UPDATE tickets SET status = 'closed' WHERE channel_id = ?"
-        ).run(interaction.channel.id);
+        db.prepare(`
+          UPDATE tickets SET status = 'closed'
+          WHERE channel_id = ?
+        `).run(interaction.channel.id);
 
         await interaction.reply({
-          embeds: [successEmbed("تم إغلاق التذكرة", "سيتم حذف القناة بعد 5 ثوانٍ.")]
+          embeds: [
+            successEmbed("تم إغلاق التذكرة", "سيتم حذف القناة بعد 5 ثوانٍ.")
+          ]
         });
 
         setTimeout(() => {
@@ -548,13 +533,12 @@ client.on(Events.InteractionCreate, async interaction => {
           Date.now()
         );
 
-        const applicationChannelId = getSetting(
-          interaction.guild.id,
-          "application_channel"
-        ) || process.env.APPLICATION_CHANNEL_ID;
+        const channelId =
+          getSetting(interaction.guild.id, "application_channel") ||
+          process.env.APPLICATION_CHANNEL_ID;
 
-        const applicationChannel = applicationChannelId
-          ? interaction.guild.channels.cache.get(applicationChannelId)
+        const applicationChannel = channelId
+          ? interaction.guild.channels.cache.get(channelId)
           : null;
 
         if (applicationChannel) {
@@ -577,7 +561,7 @@ client.on(Events.InteractionCreate, async interaction => {
           embeds: [
             successEmbed(
               "تم إرسال طلبك!",
-              `تم استلام طلب التقديم رقم **${result.lastInsertRowid}** بنجاح.`
+              `تم استلام طلب التقديم رقم **${result.lastInsertRowid}**.`
             )
           ],
           ephemeral: true
@@ -603,15 +587,17 @@ client.on(Events.InteractionCreate, async interaction => {
         .setColor(0x5865f2)
         .setTitle("⚙️ JT-BOT Setup")
         .setDescription(
-          "مرحباً بك في لوحة إعداد البوت!\n\n" +
-          "🎫 استخدم `/ticket-panel` لإنشاء لوحة التذاكر.\n" +
-          "📝 استخدم `/application-panel` لإنشاء لوحة التقديم.\n" +
-          "🔊 استخدم `/tempvoice-setup` لإعداد الرومات المؤقتة.\n" +
-          "📊 استخدم `/stats` لمشاهدة الإحصائيات."
-        )
-        .setFooter({ text: "JT-BOT | Management System" });
+          "🎫 `/ticket-panel` — لوحة التذاكر\n" +
+          "📝 `/application-panel` — لوحة التقديم\n" +
+          "🔊 `/tempvoice-setup` — الرومات المؤقتة\n" +
+          "📊 `/stats` — الإحصائيات\n" +
+          "📚 `/help` — قائمة الأوامر"
+        );
 
-      return interaction.reply({ embeds: [embed], ephemeral: true });
+      return interaction.reply({
+        embeds: [embed],
+        ephemeral: true
+      });
     }
 
     // TICKET PANEL
@@ -629,7 +615,7 @@ client.on(Events.InteractionCreate, async interaction => {
         .setDescription(
           "هل تحتاج إلى مساعدة؟\n\n" +
           "اضغط الزر بالأسفل لفتح تذكرة جديدة.\n" +
-          "📩 فريق الدعم سيكون معك في أقرب وقت."
+          "📩 فريق الدعم سيساعدك."
         )
         .setThumbnail(client.user.displayAvatarURL())
         .setFooter({ text: "JT-BOT Support" });
@@ -666,9 +652,9 @@ client.on(Events.InteractionCreate, async interaction => {
         .setColor(0xf1c40f)
         .setTitle("📝 التقديم على الإدارة")
         .setDescription(
-          "هل ترغب في الانضمام إلى فريق الإدارة؟\n\n" +
+          "هل ترغب في الانضمام لفريق الإدارة؟\n\n" +
           "⭐ أرسل طلبك عبر الزر أدناه.\n" +
-          "📌 تأكد من الإجابة على جميع الأسئلة بوضوح."
+          "📌 أجب عن جميع الأسئلة بوضوح."
         );
 
       const row = new ActionRowBuilder().addComponents(
@@ -713,7 +699,13 @@ client.on(Events.InteractionCreate, async interaction => {
         INSERT INTO warnings
         (guild_id, user_id, moderator_id, reason, created_at)
         VALUES (?, ?, ?, ?, ?)
-      `).run(guild.id, target.id, interaction.user.id, reason, Date.now());
+      `).run(
+        guild.id,
+        target.id,
+        interaction.user.id,
+        reason,
+        Date.now()
+      );
 
       const embed = new EmbedBuilder()
         .setColor(0xe67e22)
@@ -758,7 +750,10 @@ client.on(Events.InteractionCreate, async interaction => {
         .setTitle(`⚠️ تحذيرات ${target.username}`)
         .setDescription(description);
 
-      return interaction.reply({ embeds: [embed], ephemeral: true });
+      return interaction.reply({
+        embeds: [embed],
+        ephemeral: true
+      });
     }
 
     // REMOVE WARNING
@@ -789,13 +784,17 @@ client.on(Events.InteractionCreate, async interaction => {
 
     // BALANCE
     if (commandName === "balance") {
-      const target = interaction.options.getUser("member") || interaction.user;
+      const target =
+        interaction.options.getUser("member") || interaction.user;
+
       const balance = getBalance(guild.id, target.id);
 
       const embed = new EmbedBuilder()
         .setColor(0xf1c40f)
         .setTitle("💰 المحفظة")
-        .setDescription(`${target} لديه **${balance.toLocaleString()}** 🪙`);
+        .setDescription(
+          `${target} لديه **${balance.toLocaleString()}** 🪙`
+        );
 
       return interaction.reply({ embeds: [embed] });
     }
@@ -819,7 +818,9 @@ client.on(Events.InteractionCreate, async interaction => {
 
         return interaction.reply({
           embeds: [
-            errorEmbed(`لقد استلمت مكافأتك! ارجع بعد **${hours} ساعة و${minutes} دقيقة**.`)
+            errorEmbed(
+              `لقد استلمت مكافأتك! ارجع بعد **${hours} ساعة و${minutes} دقيقة**.`
+            )
           ],
           ephemeral: true
         });
@@ -838,7 +839,10 @@ client.on(Events.InteractionCreate, async interaction => {
 
       return interaction.reply({
         embeds: [
-          successEmbed("مكافأتك اليومية!", `🎁 حصلت على **${reward}** 🪙`)
+          successEmbed(
+            "مكافأتك اليومية!",
+            `🎁 حصلت على **${reward}** 🪙`
+          )
         ]
       });
     }
@@ -882,7 +886,13 @@ client.on(Events.InteractionCreate, async interaction => {
         INSERT INTO events
         (guild_id, title, description, created_by, created_at)
         VALUES (?, ?, ?, ?, ?)
-      `).run(guild.id, title, description, interaction.user.id, Date.now());
+      `).run(
+        guild.id,
+        title,
+        description,
+        interaction.user.id,
+        Date.now()
+      );
 
       const embed = new EmbedBuilder()
         .setColor(0x9b59b6)
@@ -915,7 +925,7 @@ client.on(Events.InteractionCreate, async interaction => {
         embeds: [
           successEmbed(
             "تم إعداد الرومات المؤقتة",
-            `🔊 القناة المحددة: ${channel}\nعند دخول عضو إليها سيتم إنشاء روم صوتي خاص به.`
+            `🔊 القناة المحددة: ${channel}\nعند دخول عضو إليها سيتم إنشاء روم خاص به.`
           )
         ],
         ephemeral: true
@@ -924,23 +934,23 @@ client.on(Events.InteractionCreate, async interaction => {
 
     // STATS
     if (commandName === "stats") {
-      const warnings = db.prepare(
-        "SELECT COUNT(*) AS count FROM warnings WHERE guild_id = ?"
-      ).get(guild.id).count;
+      const warnings = db.prepare(`
+        SELECT COUNT(*) AS count FROM warnings WHERE guild_id = ?
+      `).get(guild.id).count;
 
-      const tickets = db.prepare(
-        "SELECT COUNT(*) AS count FROM tickets WHERE guild_id = ?"
-      ).get(guild.id).count;
+      const tickets = db.prepare(`
+        SELECT COUNT(*) AS count FROM tickets WHERE guild_id = ?
+      `).get(guild.id).count;
 
-      const applications = db.prepare(
-        "SELECT COUNT(*) AS count FROM applications WHERE guild_id = ?"
-      ).get(guild.id).count;
+      const applications = db.prepare(`
+        SELECT COUNT(*) AS count FROM applications WHERE guild_id = ?
+      `).get(guild.id).count;
 
       const embed = new EmbedBuilder()
         .setColor(0x5865f2)
         .setTitle("📊 إحصائيات JT-BOT")
         .addFields(
-          { name: "👥 أعضاء السيرفر", value: `${guild.memberCount}`, inline: true },
+          { name: "👥 الأعضاء", value: `${guild.memberCount}`, inline: true },
           { name: "🎫 التذاكر", value: `${tickets}`, inline: true },
           { name: "📝 التقديمات", value: `${applications}`, inline: true },
           { name: "⚠️ التحذيرات", value: `${warnings}`, inline: true },
@@ -959,34 +969,39 @@ client.on(Events.InteractionCreate, async interaction => {
         .setTitle("📚 قائمة أوامر JT-BOT")
         .setDescription(
           "**🎫 التذاكر**\n" +
-          "`/ticket-panel` — إنشاء لوحة التذاكر\n\n" +
+          "`/ticket-panel` — لوحة التذاكر\n\n" +
           "**📝 التقديمات**\n" +
-          "`/application-panel` — إنشاء لوحة التقديم\n\n" +
+          "`/application-panel` — لوحة التقديم\n\n" +
           "**🛡️ الإدارة**\n" +
           "`/warn` — تحذير عضو\n" +
           "`/warnings` — عرض التحذيرات\n" +
           "`/warning-remove` — حذف تحذير\n\n" +
           "**💰 الاقتصاد**\n" +
-          "`/balance` — عرض الرصيد\n" +
+          "`/balance` — الرصيد\n" +
           "`/daily` — المكافأة اليومية\n" +
           "`/leaderboard` — قائمة الأغنى\n\n" +
           "**🎉 الفعاليات**\n" +
           "`/event` — إنشاء فعالية\n\n" +
           "**🔊 الصوتيات**\n" +
-          "`/tempvoice-setup` — إعداد الرومات المؤقتة\n\n" +
+          "`/tempvoice-setup` — إعداد الرومات\n\n" +
           "**📊 أخرى**\n" +
           "`/stats` — الإحصائيات\n" +
           "`/setup` — دليل الإعداد"
         );
 
-      return interaction.reply({ embeds: [embed], ephemeral: true });
+      return interaction.reply({
+        embeds: [embed],
+        ephemeral: true
+      });
     }
 
   } catch (error) {
     console.error("❌ Interaction error:", error);
 
     const response = {
-      embeds: [errorEmbed("حدث خطأ غير متوقع. تحقق من سجلات البوت.")],
+      embeds: [
+        errorEmbed("حدث خطأ غير متوقع. تحقق من سجلات البوت.")
+      ],
       ephemeral: true
     };
 
@@ -998,9 +1013,9 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 });
 
-// ==============================
+// =====================================
 // 🔊 TEMPORARY VOICE ROOMS
-// ==============================
+// =====================================
 
 client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
   try {
@@ -1032,7 +1047,11 @@ client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
 
       await newState.member.voice.setChannel(room).catch(() => {});
 
-      setSetting(guild.id, `tempvoice_owner_${room.id}`, newState.member.id);
+      setSetting(
+        guild.id,
+        `tempvoice_owner_${room.id}`,
+        newState.member.id
+      );
     }
 
     const oldChannel = oldState.channel;
@@ -1055,9 +1074,9 @@ client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
   }
 });
 
-// ==============================
+// =====================================
 // 🌐 EXPRESS DASHBOARD API
-// ==============================
+// =====================================
 
 const app = express();
 
@@ -1084,6 +1103,7 @@ function dashboardAuth(req, res, next) {
   next();
 }
 
+// Health check
 app.get("/health", (req, res) => {
   res.json({
     success: true,
@@ -1092,16 +1112,17 @@ app.get("/health", (req, res) => {
   });
 });
 
+// Dashboard statistics
 app.get("/api/stats", dashboardAuth, (req, res) => {
-  const warningCount = db.prepare(
+  const warnings = db.prepare(
     "SELECT COUNT(*) AS count FROM warnings"
   ).get().count;
 
-  const ticketCount = db.prepare(
+  const tickets = db.prepare(
     "SELECT COUNT(*) AS count FROM tickets"
   ).get().count;
 
-  const applicationCount = db.prepare(
+  const applications = db.prepare(
     "SELECT COUNT(*) AS count FROM applications"
   ).get().count;
 
@@ -1112,18 +1133,20 @@ app.get("/api/stats", dashboardAuth, (req, res) => {
       ping: client.ws.ping,
       guilds: client.guilds.cache.size,
       users: client.guilds.cache.reduce(
-        (total, guild) => total + guild.memberCount, 0
+        (total, guild) => total + guild.memberCount,
+        0
       )
     },
     database: {
-      warnings: warningCount,
-      tickets: ticketCount,
-      applications: applicationCount
+      warnings,
+      tickets,
+      applications
     },
     uptime: process.uptime()
   });
 });
 
+// Guild list
 app.get("/api/guilds", dashboardAuth, (req, res) => {
   const guilds = client.guilds.cache.map(guild => ({
     id: guild.id,
@@ -1135,6 +1158,7 @@ app.get("/api/guilds", dashboardAuth, (req, res) => {
   res.json({ success: true, guilds });
 });
 
+// Warnings
 app.get("/api/guilds/:guildId/warnings", dashboardAuth, (req, res) => {
   const warnings = db.prepare(`
     SELECT * FROM warnings
@@ -1146,6 +1170,7 @@ app.get("/api/guilds/:guildId/warnings", dashboardAuth, (req, res) => {
   res.json({ success: true, warnings });
 });
 
+// Tickets
 app.get("/api/guilds/:guildId/tickets", dashboardAuth, (req, res) => {
   const tickets = db.prepare(`
     SELECT * FROM tickets
@@ -1157,6 +1182,7 @@ app.get("/api/guilds/:guildId/tickets", dashboardAuth, (req, res) => {
   res.json({ success: true, tickets });
 });
 
+// Applications
 app.get("/api/guilds/:guildId/applications", dashboardAuth, (req, res) => {
   const applications = db.prepare(`
     SELECT id, guild_id, user_id, username, status, created_at
@@ -1169,6 +1195,7 @@ app.get("/api/guilds/:guildId/applications", dashboardAuth, (req, res) => {
   res.json({ success: true, applications });
 });
 
+// Events
 app.get("/api/guilds/:guildId/events", dashboardAuth, (req, res) => {
   const events = db.prepare(`
     SELECT * FROM events
@@ -1180,6 +1207,7 @@ app.get("/api/guilds/:guildId/events", dashboardAuth, (req, res) => {
   res.json({ success: true, events });
 });
 
+// 404
 app.use((req, res) => {
   res.status(404).json({
     success: false,
@@ -1187,13 +1215,14 @@ app.use((req, res) => {
   });
 });
 
+// Start API
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`🌐 Dashboard API running on port ${PORT}`);
 });
 
-// ==============================
-// 🚨 GLOBAL ERROR HANDLERS
-// ==============================
+// =====================================
+// 🚨 ERROR HANDLING
+// =====================================
 
 process.on("unhandledRejection", error => {
   console.error("Unhandled promise rejection:", error);
@@ -1203,9 +1232,9 @@ process.on("uncaughtException", error => {
   console.error("Uncaught exception:", error);
 });
 
-// ==============================
+// =====================================
 // 🔐 LOGIN
-// ==============================
+// =====================================
 
 client.login(TOKEN).catch(error => {
   console.error("❌ Discord login failed:", error);
