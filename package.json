@@ -2,15 +2,15 @@
 {
   "name": "just-discord-bot-dashboard",
   "version": "1.0.0",
-  "description": "Discord management bot with Express dashboard",
-  "main": "src/index.js",
-  "scripts": {
-    "start": "node src/index.js",
-    "dev": "node --watch src/index.js"
-  },
-  "engines": {
-    "node": "22.x"
-  },
+
+"main": "index.js",
+"scripts": {
+  "start": "node index.js",
+  "dev": "node --watch index.js"
+},
+"engines": {
+  "node": "22.x"
+}
   "dependencies": {
     "better-sqlite3": "^11.7.0",
     "cors": "^2.8.5",
