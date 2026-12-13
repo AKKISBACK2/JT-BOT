@@ -4,6 +4,7 @@
  * Discord.js v14 + Express + SQLite
  * Neon Purple Ticket System
  * Ticket Claim System
+ * Application Accept / Reject System
  */
 
 require("dotenv").config();
@@ -34,13 +35,14 @@ const cors = require("cors");
 const Database = require("better-sqlite3");
 
 // =====================================
-// ⚙️ CONFIGURATION
+// CONFIGURATION
 // =====================================
 
 const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
 const GUILD_ID = process.env.GUILD_ID || null;
 const DASHBOARD_TOKEN = process.env.DASHBOARD_TOKEN || "";
+const APPLICATION_CHANNEL_ID = process.env.APPLICATION_CHANNEL_ID || "";
 const PORT = process.env.PORT || 3000;
 
 const TICKET_GIF = "https://i.imgur.com/QFcF3WQ.gif";
@@ -94,7 +96,7 @@ if (!TOKEN || !CLIENT_ID) {
 }
 
 // =====================================
-// 🤖 DISCORD CLIENT
+// DISCORD CLIENT
 // =====================================
 
 const client = new Client({
@@ -113,18 +115,17 @@ const client = new Client({
 });
 
 // =====================================
-// 🗄️ DATABASE
+// DATABASE
 // =====================================
 
-const databasePath = "./bot.sqlite";
-const db = new Database(databasePath);
+const db = new Database("./bot.sqlite");
 
 db.pragma("journal_mode = WAL");
 
 console.log("✅ Database connected successfully!");
 
 // =====================================
-// 📋 DATABASE TABLES
+// DATABASE TABLES
 // =====================================
 
 db.exec(`
@@ -185,7 +186,7 @@ CREATE TABLE IF NOT EXISTS settings (
 `);
 
 // =====================================
-// 🔄 DATABASE MIGRATIONS
+// DATABASE MIGRATIONS
 // =====================================
 
 const ticketColumns = db.prepare(
@@ -193,27 +194,21 @@ const ticketColumns = db.prepare(
 ).all();
 
 if (!ticketColumns.some(column => column.name === "category")) {
-  db.exec(
-    "ALTER TABLE tickets ADD COLUMN category TEXT DEFAULT 'general'"
-  );
+  db.exec("ALTER TABLE tickets ADD COLUMN category TEXT DEFAULT 'general'");
 }
 
 if (!ticketColumns.some(column => column.name === "claimed_by")) {
-  db.exec(
-    "ALTER TABLE tickets ADD COLUMN claimed_by TEXT"
-  );
+  db.exec("ALTER TABLE tickets ADD COLUMN claimed_by TEXT");
 }
 
 if (!ticketColumns.some(column => column.name === "claimed_at")) {
-  db.exec(
-    "ALTER TABLE tickets ADD COLUMN claimed_at INTEGER"
-  );
+  db.exec("ALTER TABLE tickets ADD COLUMN claimed_at INTEGER");
 }
 
 console.log("✅ Database migrations completed!");
 
 // =====================================
-// 🧰 HELPERS
+// HELPERS
 // =====================================
 
 function getSetting(guildId, key) {
@@ -245,7 +240,7 @@ function isStaff(member) {
 }
 
 // =====================================
-// 💜 NEON EMBEDS
+// NEON EMBEDS
 // =====================================
 
 function neonEmbed(title, description) {
@@ -253,9 +248,7 @@ function neonEmbed(title, description) {
     .setColor(NEON.purple)
     .setTitle(title)
     .setDescription(description)
-    .setFooter({
-      text: "JT-BOT • PREMIUM SYSTEM"
-    })
+    .setFooter({ text: "JT-BOT • PREMIUM SYSTEM" })
     .setTimestamp();
 }
 
@@ -278,11 +271,10 @@ function errorEmbed(description) {
 }
 
 // =====================================
-// 📜 SLASH COMMANDS
+// SLASH COMMANDS
 // =====================================
 
 const commands = [
-
   new SlashCommandBuilder()
     .setName("setup")
     .setDescription("⚙️ عرض دليل إعداد البوت"),
@@ -370,11 +362,10 @@ const commands = [
   new SlashCommandBuilder()
     .setName("help")
     .setDescription("📚 قائمة الأوامر")
-
 ].map(command => command.toJSON());
 
 // =====================================
-// 🚀 REGISTER COMMANDS
+// REGISTER COMMANDS
 // =====================================
 
 async function registerCommands() {
@@ -402,7 +393,7 @@ async function registerCommands() {
 }
 
 // =====================================
-// 🟢 BOT READY
+// BOT READY
 // =====================================
 
 client.once(Events.ClientReady, async readyClient => {
@@ -420,7 +411,7 @@ client.once(Events.ClientReady, async readyClient => {
 });
 
 // =====================================
-// 🎫 TICKET CREATION
+// TICKET CREATION
 // =====================================
 
 async function createTicket(interaction, categoryValue) {
@@ -572,15 +563,13 @@ async function createTicket(interaction, categoryValue) {
 }
 
 // =====================================
-// 🙋 TICKET CLAIM SYSTEM
+// TICKET CLAIM SYSTEM
 // =====================================
 
 async function claimTicket(interaction) {
   if (!isStaff(interaction.member)) {
     return interaction.reply({
-      embeds: [
-        errorEmbed("ليس لديك صلاحية استلام التذاكر.")
-      ],
+      embeds: [errorEmbed("ليس لديك صلاحية استلام التذاكر.")],
       ephemeral: true
     });
   }
@@ -590,22 +579,14 @@ async function claimTicket(interaction) {
     WHERE channel_id = ?
     AND guild_id = ?
     AND status = 'open'
-  `).get(
-    interaction.channel.id,
-    interaction.guild.id
-  );
+  `).get(interaction.channel.id, interaction.guild.id);
 
   if (!ticket) {
     return interaction.reply({
-      embeds: [
-        errorEmbed("هذه التذكرة غير مسجلة أو مغلقة.")
-      ],
+      embeds: [errorEmbed("هذه التذكرة غير مسجلة أو مغلقة.")],
       ephemeral: true
     });
   }
-
-  // Atomic update prevents two staff members
-  // from claiming the same ticket.
 
   const result = db.prepare(`
     UPDATE tickets
@@ -624,12 +605,8 @@ async function claimTicket(interaction) {
   if (result.changes === 0) {
     const currentTicket = db.prepare(`
       SELECT claimed_by FROM tickets
-      WHERE channel_id = ?
-      AND guild_id = ?
-    `).get(
-      interaction.channel.id,
-      interaction.guild.id
-    );
+      WHERE channel_id = ? AND guild_id = ?
+    `).get(interaction.channel.id, interaction.guild.id);
 
     return interaction.reply({
       embeds: [
@@ -643,12 +620,9 @@ async function claimTicket(interaction) {
     });
   }
 
-  const originalEmbed = interaction.message.embeds[0];
+  const updatedEmbed = EmbedBuilder.from(interaction.message.embeds[0]);
 
-  const updatedEmbed = EmbedBuilder.from(originalEmbed);
-
-  const oldDescription =
-    updatedEmbed.data.description || "";
+  const oldDescription = updatedEmbed.data.description || "";
 
   const newDescription = oldDescription.replace(
     "**المشرف المستلم:** لم يتم الاستلام بعد",
@@ -691,7 +665,7 @@ async function claimTicket(interaction) {
 }
 
 // =====================================
-// 📝 APPLICATION MODAL
+// APPLICATION MODAL
 // =====================================
 
 async function showApplicationModal(interaction) {
@@ -723,15 +697,117 @@ async function showApplicationModal(interaction) {
 }
 
 // =====================================
-// 🎮 INTERACTIONS
+// APPLICATION ACCEPT / REJECT
+// =====================================
+
+async function handleApplicationDecision(interaction, decision, applicationId) {
+  if (!isStaff(interaction.member)) {
+    return interaction.reply({
+      embeds: [
+        errorEmbed("ليس لديك صلاحية قبول أو رفض التقديمات.")
+      ],
+      ephemeral: true
+    });
+  }
+
+  const application = db.prepare(`
+    SELECT * FROM applications
+    WHERE id = ? AND guild_id = ?
+  `).get(applicationId, interaction.guild.id);
+
+  if (!application) {
+    return interaction.reply({
+      embeds: [errorEmbed("لم يتم العثور على طلب التقديم.")],
+      ephemeral: true
+    });
+  }
+
+  if (application.status !== "pending") {
+    return interaction.reply({
+      embeds: [
+        errorEmbed("تم اتخاذ قرار بشأن هذا الطلب مسبقاً.")
+      ],
+      ephemeral: true
+    });
+  }
+
+  const newStatus = decision === "accept" ? "accepted" : "rejected";
+
+  const result = db.prepare(`
+    UPDATE applications
+    SET status = ?
+    WHERE id = ? AND guild_id = ? AND status = 'pending'
+  `).run(newStatus, applicationId, interaction.guild.id);
+
+  if (result.changes === 0) {
+    return interaction.reply({
+      embeds: [
+        errorEmbed("تمت معالجة هذا الطلب بالفعل.")
+      ],
+      ephemeral: true
+    });
+  }
+
+  const statusText = decision === "accept"
+    ? "✅ تم قبول الطلب"
+    : "❌ تم رفض الطلب";
+
+  const statusColor = decision === "accept"
+    ? NEON.success
+    : NEON.danger;
+
+  const updatedEmbed = EmbedBuilder.from(interaction.message.embeds[0]);
+
+  updatedEmbed
+    .setColor(statusColor)
+    .addFields({
+      name: "📌 حالة الطلب",
+      value: statusText,
+      inline: true
+    })
+    .addFields({
+      name: "👮 بواسطة",
+      value: `${interaction.user}`,
+      inline: true
+    });
+
+  const disabledButtons = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`application_done_${applicationId}`)
+      .setLabel(decision === "accept" ? "تم القبول" : "تم الرفض")
+      .setEmoji(decision === "accept" ? "✅" : "❌")
+      .setStyle(
+        decision === "accept"
+          ? ButtonStyle.Success
+          : ButtonStyle.Danger
+      )
+      .setDisabled(true)
+  );
+
+  await interaction.message.edit({
+    embeds: [updatedEmbed],
+    components: [disabledButtons]
+  });
+
+  return interaction.reply({
+    embeds: [
+      successEmbed(
+        decision === "accept" ? "تم قبول الطلب" : "تم رفض الطلب",
+        `تم تحديث حالة طلب التقديم رقم **#${applicationId}** بنجاح.`
+      )
+    ],
+    ephemeral: true
+  });
+}
+
+// =====================================
+// INTERACTIONS
 // =====================================
 
 client.on(Events.InteractionCreate, async interaction => {
   try {
 
-    // =================================
     // BUTTONS
-    // =================================
 
     if (interaction.isButton()) {
 
@@ -745,8 +821,39 @@ client.on(Events.InteractionCreate, async interaction => {
 
       if (interaction.customId === "ticket_claimed") {
         return interaction.reply({
+          embeds: [errorEmbed("تم استلام هذه التذكرة بالفعل.")],
+          ephemeral: true
+        });
+      }
+
+      if (interaction.customId.startsWith("application_accept_")) {
+        const applicationId = Number(
+          interaction.customId.replace("application_accept_", "")
+        );
+
+        return await handleApplicationDecision(
+          interaction,
+          "accept",
+          applicationId
+        );
+      }
+
+      if (interaction.customId.startsWith("application_reject_")) {
+        const applicationId = Number(
+          interaction.customId.replace("application_reject_", "")
+        );
+
+        return await handleApplicationDecision(
+          interaction,
+          "reject",
+          applicationId
+        );
+      }
+
+      if (interaction.customId.startsWith("application_done_")) {
+        return interaction.reply({
           embeds: [
-            errorEmbed("تم استلام هذه التذكرة بالفعل.")
+            errorEmbed("تم اتخاذ قرار بشأن هذا الطلب مسبقاً.")
           ],
           ephemeral: true
         });
@@ -755,15 +862,12 @@ client.on(Events.InteractionCreate, async interaction => {
       if (interaction.customId === "ticket_close") {
         const ticket = db.prepare(`
           SELECT * FROM tickets
-          WHERE channel_id = ?
-          AND status = 'open'
+          WHERE channel_id = ? AND status = 'open'
         `).get(interaction.channel.id);
 
         if (!ticket) {
           return interaction.reply({
-            embeds: [
-              errorEmbed("هذه التذكرة غير مسجلة أو مغلقة.")
-            ],
+            embeds: [errorEmbed("هذه التذكرة غير مسجلة أو مغلقة.")],
             ephemeral: true
           });
         }
@@ -773,16 +877,13 @@ client.on(Events.InteractionCreate, async interaction => {
           !isStaff(interaction.member)
         ) {
           return interaction.reply({
-            embeds: [
-              errorEmbed("ليس لديك صلاحية إغلاق هذه التذكرة.")
-            ],
+            embeds: [errorEmbed("ليس لديك صلاحية إغلاق هذه التذكرة.")],
             ephemeral: true
           });
         }
 
         db.prepare(`
-          UPDATE tickets
-          SET status = 'closed'
+          UPDATE tickets SET status = 'closed'
           WHERE channel_id = ?
         `).run(interaction.channel.id);
 
@@ -803,24 +904,20 @@ client.on(Events.InteractionCreate, async interaction => {
       }
     }
 
-    // =================================
     // TICKET SELECT MENU
-    // =================================
 
     if (interaction.isStringSelectMenu()) {
       if (interaction.customId === "ticket_category_select") {
-        const categoryValue = interaction.values[0];
-
-        return await createTicket(interaction, categoryValue);
+        return await createTicket(
+          interaction,
+          interaction.values[0]
+        );
       }
     }
 
-    // =================================
     // MODALS
-    // =================================
 
     if (interaction.isModalSubmit()) {
-
       if (interaction.customId === "application_submit") {
         const answers = {
           age: interaction.fields.getTextInputValue("age"),
@@ -843,27 +940,59 @@ client.on(Events.InteractionCreate, async interaction => {
 
         const channelId =
           getSetting(interaction.guild.id, "application_channel") ||
-          process.env.APPLICATION_CHANNEL_ID;
+          APPLICATION_CHANNEL_ID;
 
         const applicationChannel = channelId
-          ? interaction.guild.channels.cache.get(channelId)
+          ? await interaction.guild.channels.fetch(channelId).catch(() => null)
           : null;
 
-        if (applicationChannel) {
+        if (
+          applicationChannel &&
+          applicationChannel.isTextBased() &&
+          applicationChannel.send
+        ) {
           const embed = neonEmbed(
             `📝 طلب تقديم جديد #${result.lastInsertRowid}`,
-            `**المتقدم:** ${interaction.user}\n**اسم المستخدم:** ${interaction.user.username}`
+            [
+              `**المتقدم:** ${interaction.user}`,
+              `**اسم المستخدم:** ${interaction.user.username}`,
+              `**رقم الطلب:** #${result.lastInsertRowid}`,
+              "",
+              "يرجى مراجعة الإجابات واختيار القرار المناسب."
+            ].join("\n")
           )
             .addFields(
               { name: "🎂 العمر", value: answers.age },
               { name: "💼 الخبرة", value: answers.experience },
               { name: "⭐ سبب التقديم", value: answers.reason },
-              { name: "⏰ النشاط", value: answers.activity }
-            );
+              { name: "⏰ النشاط", value: answers.activity },
+              { name: "📌 الحالة", value: "⏳ قيد المراجعة" }
+            )
+            .setThumbnail(interaction.user.displayAvatarURL());
+
+          const decisionButtons = new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+              .setCustomId(`application_accept_${result.lastInsertRowid}`)
+              .setLabel("قبول")
+              .setEmoji("✅")
+              .setStyle(ButtonStyle.Success),
+
+            new ButtonBuilder()
+              .setCustomId(`application_reject_${result.lastInsertRowid}`)
+              .setLabel("رفض")
+              .setEmoji("❌")
+              .setStyle(ButtonStyle.Danger)
+          );
 
           await applicationChannel.send({
-            embeds: [embed]
+            content: "📥 **طلب تقديم جديد — بانتظار مراجعة الإدارة**",
+            embeds: [embed],
+            components: [decisionButtons]
           });
+        } else {
+          console.error(
+            "❌ Application channel not found. Check APPLICATION_CHANNEL_ID."
+          );
         }
 
         return interaction.reply({
@@ -878,9 +1007,7 @@ client.on(Events.InteractionCreate, async interaction => {
       }
     }
 
-    // =================================
     // SLASH COMMANDS
-    // =================================
 
     if (!interaction.isChatInputCommand()) return;
 
@@ -927,9 +1054,7 @@ client.on(Events.InteractionCreate, async interaction => {
     if (commandName === "ticket-panel") {
       if (!isStaff(member)) {
         return interaction.reply({
-          embeds: [
-            errorEmbed("تحتاج صلاحية إدارة السيرفر.")
-          ],
+          embeds: [errorEmbed("تحتاج صلاحية إدارة السيرفر.")],
           ephemeral: true
         });
       }
@@ -970,12 +1095,11 @@ client.on(Events.InteractionCreate, async interaction => {
           }))
         );
 
-      const row = new ActionRowBuilder()
-        .addComponents(selectMenu);
-
       await interaction.channel.send({
         embeds: [embed],
-        components: [row]
+        components: [
+          new ActionRowBuilder().addComponents(selectMenu)
+        ]
       });
 
       return interaction.reply({
@@ -994,9 +1118,7 @@ client.on(Events.InteractionCreate, async interaction => {
     if (commandName === "application-panel") {
       if (!isStaff(member)) {
         return interaction.reply({
-          embeds: [
-            errorEmbed("تحتاج صلاحية إدارة السيرفر.")
-          ],
+          embeds: [errorEmbed("تحتاج صلاحية إدارة السيرفر.")],
           ephemeral: true
         });
       }
@@ -1095,9 +1217,7 @@ client.on(Events.InteractionCreate, async interaction => {
 
       if (target.id !== interaction.user.id && !isStaff(member)) {
         return interaction.reply({
-          embeds: [
-            errorEmbed("يمكنك عرض تحذيراتك فقط.")
-          ],
+          embeds: [errorEmbed("يمكنك عرض تحذيراتك فقط.")],
           ephemeral: true
         });
       }
@@ -1115,13 +1235,10 @@ client.on(Events.InteractionCreate, async interaction => {
         ).join("\n\n")
         : "✅ لا توجد تحذيرات لهذا العضو.";
 
-      const embed = neonEmbed(
-        `⚠️ تحذيرات ${target.username}`,
-        description
-      );
-
       return interaction.reply({
-        embeds: [embed],
+        embeds: [
+          neonEmbed(`⚠️ تحذيرات ${target.username}`, description)
+        ],
         ephemeral: true
       });
     }
@@ -1146,10 +1263,7 @@ client.on(Events.InteractionCreate, async interaction => {
       return interaction.reply({
         embeds: [
           result.changes
-            ? successEmbed(
-                "تم حذف التحذير",
-                `تم حذف التحذير رقم #${id}.`
-              )
+            ? successEmbed("تم حذف التحذير", `تم حذف التحذير رقم #${id}.`)
             : errorEmbed("لم يتم العثور على هذا التحذير.")
         ],
         ephemeral: true
@@ -1162,14 +1276,14 @@ client.on(Events.InteractionCreate, async interaction => {
       const target =
         interaction.options.getUser("member") || interaction.user;
 
-      const balance = getBalance(guild.id, target.id);
-
-      const embed = neonEmbed(
-        "💰 المحفظة",
-        `${target} لديه **${balance.toLocaleString()}** 🪙`
-      );
-
-      return interaction.reply({ embeds: [embed] });
+      return interaction.reply({
+        embeds: [
+          neonEmbed(
+            "💰 المحفظة",
+            `${target} لديه **${getBalance(guild.id, target.id).toLocaleString()}** 🪙`
+          )
+        ]
+      });
     }
 
     // DAILY
@@ -1237,12 +1351,9 @@ client.on(Events.InteractionCreate, async interaction => {
         ).join("\n")
         : "لا توجد أرصدة حتى الآن.";
 
-      const embed = neonEmbed(
-        "🏆 أغنى أعضاء السيرفر",
-        description
-      );
-
-      return interaction.reply({ embeds: [embed] });
+      return interaction.reply({
+        embeds: [neonEmbed("🏆 أغنى أعضاء السيرفر", description)]
+      });
     }
 
     // EVENT
@@ -1250,9 +1361,7 @@ client.on(Events.InteractionCreate, async interaction => {
     if (commandName === "event") {
       if (!isStaff(member)) {
         return interaction.reply({
-          embeds: [
-            errorEmbed("ليس لديك صلاحية إنشاء فعالية.")
-          ],
+          embeds: [errorEmbed("ليس لديك صلاحية إنشاء فعالية.")],
           ephemeral: true
         });
       }
@@ -1272,13 +1381,11 @@ client.on(Events.InteractionCreate, async interaction => {
         Date.now()
       );
 
-      const embed = neonEmbed(
-        `🎉 ${title}`,
-        description
-      ).addFields(
-        { name: "👑 المنظم", value: `${interaction.user}` },
-        { name: "🆔 رقم الفعالية", value: `${result.lastInsertRowid}` }
-      );
+      const embed = neonEmbed(`🎉 ${title}`, description)
+        .addFields(
+          { name: "👑 المنظم", value: `${interaction.user}` },
+          { name: "🆔 رقم الفعالية", value: `${result.lastInsertRowid}` }
+        );
 
       return interaction.reply({ embeds: [embed] });
     }
@@ -1397,7 +1504,7 @@ client.on(Events.InteractionCreate, async interaction => {
 });
 
 // =====================================
-// 🔊 TEMPORARY VOICE ROOMS
+// TEMPORARY VOICE ROOMS
 // =====================================
 
 client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
@@ -1458,7 +1565,7 @@ client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
 });
 
 // =====================================
-// 🌐 EXPRESS DASHBOARD API
+// EXPRESS DASHBOARD API
 // =====================================
 
 const app = express();
@@ -1613,7 +1720,7 @@ app.listen(PORT, "0.0.0.0", () => {
 });
 
 // =====================================
-// 🚨 ERROR HANDLING
+// ERROR HANDLING
 // =====================================
 
 process.on("unhandledRejection", error => {
@@ -1625,7 +1732,7 @@ process.on("uncaughtException", error => {
 });
 
 // =====================================
-// 🔐 LOGIN
+// LOGIN
 // =====================================
 
 client.login(TOKEN).catch(error => {
