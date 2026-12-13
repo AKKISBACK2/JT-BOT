@@ -2,6 +2,7 @@
 /**
  * JT-BOT 🚀
  * Discord.js v14 + Express + SQLite
+ * Updated Ticket System with GIF + Select Menu
  */
 
 require("dotenv").config();
@@ -19,6 +20,7 @@ const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  StringSelectMenuBuilder,
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
@@ -39,6 +41,41 @@ const CLIENT_ID = process.env.CLIENT_ID;
 const GUILD_ID = process.env.GUILD_ID || null;
 const DASHBOARD_TOKEN = process.env.DASHBOARD_TOKEN || "";
 const PORT = process.env.PORT || 3000;
+
+const TICKET_GIF = "https://i.imgur.com/QFcF3WQ.gif";
+
+const TICKET_TYPES = [
+  {
+    label: "الدعم الفني",
+    value: "technical",
+    emoji: "🛠️",
+    description: "مساعدة تقنية ومشاكل البوت"
+  },
+  {
+    label: "المشتريات",
+    value: "purchase",
+    emoji: "🛒",
+    description: "الشراء والطلبات والاستفسارات"
+  },
+  {
+    label: "مشاكل الطلبات",
+    value: "orders",
+    emoji: "📦",
+    description: "متابعة الطلبات والمشاكل"
+  },
+  {
+    label: "الشكاوى",
+    value: "complaints",
+    emoji: "⚠️",
+    description: "تقديم شكوى للإدارة"
+  },
+  {
+    label: "استفسار عام",
+    value: "general",
+    emoji: "💬",
+    description: "أي استفسار آخر"
+  }
+];
 
 if (!TOKEN || !CLIENT_ID) {
   console.error("❌ Missing DISCORD_TOKEN or CLIENT_ID!");
@@ -65,11 +102,8 @@ const client = new Client({
 });
 
 // =====================================
-// 🗄️ DATABASE — FIXED FOR RENDER
+// 🗄️ DATABASE
 // =====================================
-
-// Database is created directly in the project root.
-// No missing ./data directory is required.
 
 const databasePath = "./bot.sqlite";
 const db = new Database(databasePath);
@@ -135,6 +169,16 @@ CREATE TABLE IF NOT EXISTS settings (
   PRIMARY KEY (guild_id, key)
 );
 `);
+
+// Upgrade existing tickets table safely.
+const ticketColumns = db.prepare("PRAGMA table_info(tickets)").all();
+
+if (!ticketColumns.some(column => column.name === "category")) {
+  db.exec(`
+    ALTER TABLE tickets
+    ADD COLUMN category TEXT DEFAULT 'general'
+  `);
+}
 
 // =====================================
 // 🧰 HELPERS
@@ -331,9 +375,20 @@ client.once(Events.ClientReady, async readyClient => {
 // 🎫 TICKET CREATION
 // =====================================
 
-async function createTicket(interaction) {
+async function createTicket(interaction, categoryValue) {
   const guild = interaction.guild;
   const user = interaction.user;
+
+  const selectedType = TICKET_TYPES.find(
+    type => type.value === categoryValue
+  );
+
+  if (!selectedType) {
+    return interaction.reply({
+      embeds: [errorEmbed("القسم المحدد غير صالح.")],
+      ephemeral: true
+    });
+  }
 
   const existing = db.prepare(`
     SELECT channel_id FROM tickets
@@ -358,47 +413,78 @@ async function createTicket(interaction) {
 
   const categoryId = getSetting(guild.id, "ticket_category");
 
+  const staffRoles = guild.roles.cache.filter(role =>
+    role.permissions.has(PermissionFlagsBits.ManageGuild) ||
+    role.permissions.has(PermissionFlagsBits.Administrator)
+  );
+
+  const permissionOverwrites = [
+    {
+      id: guild.id,
+      deny: [PermissionFlagsBits.ViewChannel]
+    },
+    {
+      id: user.id,
+      allow: [
+        PermissionFlagsBits.ViewChannel,
+        PermissionFlagsBits.SendMessages,
+        PermissionFlagsBits.ReadMessageHistory,
+        PermissionFlagsBits.AttachFiles,
+        PermissionFlagsBits.EmbedLinks
+      ]
+    }
+  ];
+
+  for (const role of staffRoles.values()) {
+    permissionOverwrites.push({
+      id: role.id,
+      allow: [
+        PermissionFlagsBits.ViewChannel,
+        PermissionFlagsBits.SendMessages,
+        PermissionFlagsBits.ReadMessageHistory,
+        PermissionFlagsBits.ManageMessages
+      ]
+    });
+  }
+
+  const safeUsername = user.username
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, "-")
+    .slice(0, 40);
+
   const channel = await guild.channels.create({
-    name: `ticket-${user.username}`
-      .toLowerCase()
-      .replace(/[^a-z0-9-]/g, "-")
-      .slice(0, 90),
+    name: `${selectedType.value}-${safeUsername}`,
     type: ChannelType.GuildText,
     parent: categoryId || undefined,
-    permissionOverwrites: [
-      {
-        id: guild.id,
-        deny: [PermissionFlagsBits.ViewChannel]
-      },
-      {
-        id: user.id,
-        allow: [
-          PermissionFlagsBits.ViewChannel,
-          PermissionFlagsBits.SendMessages,
-          PermissionFlagsBits.ReadMessageHistory
-        ]
-      }
-    ]
+    permissionOverwrites
   });
 
   db.prepare(`
     INSERT INTO tickets
-    (guild_id, channel_id, user_id, created_at)
-    VALUES (?, ?, ?, ?)
-  `).run(guild.id, channel.id, user.id, Date.now());
+    (guild_id, channel_id, user_id, status, created_at, category)
+    VALUES (?, ?, ?, 'open', ?, ?)
+  `).run(
+    guild.id,
+    channel.id,
+    user.id,
+    Date.now(),
+    selectedType.value
+  );
 
   const embed = new EmbedBuilder()
-    .setColor(0x3498db)
-    .setTitle("🎫 تذكرة الدعم الفني")
+    .setColor(0x5865f2)
+    .setTitle(`${selectedType.emoji} ${selectedType.label}`)
     .setDescription(
-      `مرحباً ${user}!\n\n` +
-      "اكتب مشكلتك وسيقوم فريق الدعم بمساعدتك.\n\n" +
-      "🔒 اضغط الزر أدناه لإغلاق التذكرة."
+      `أهلاً ${user}!\n\n` +
+      "تم إنشاء تذكرتك بنجاح.\n" +
+      `**القسم:** ${selectedType.label}\n\n` +
+      "يرجى كتابة تفاصيل طلبك بوضوح، وسيقوم فريق الدعم بمساعدتك في أقرب وقت.\n\n" +
+      "🔒 حافظ على خصوصية معلوماتك ولا ترسل بيانات حساسة."
     )
-    .setFooter({ text: "JT-BOT Support System" })
+    .setFooter({ text: "JT-BOT • Support Center" })
     .setTimestamp();
 
-  const row = new ActionRowBuilder().addComponents(
+  const closeRow = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId("ticket_close")
       .setLabel("إغلاق التذكرة")
@@ -409,7 +495,7 @@ async function createTicket(interaction) {
   await channel.send({
     content: `${user}`,
     embeds: [embed],
-    components: [row]
+    components: [closeRow]
   });
 
   return interaction.reply({
@@ -460,10 +546,6 @@ client.on(Events.InteractionCreate, async interaction => {
     // BUTTONS
     if (interaction.isButton()) {
 
-      if (interaction.customId === "ticket_create") {
-        return await createTicket(interaction);
-      }
-
       if (interaction.customId === "application_open") {
         return await showApplicationModal(interaction);
       }
@@ -507,6 +589,15 @@ client.on(Events.InteractionCreate, async interaction => {
         }, 5000);
 
         return;
+      }
+    }
+
+    // TICKET SELECT MENU
+    if (interaction.isStringSelectMenu()) {
+      if (interaction.customId === "ticket_category_select") {
+        const categoryValue = interaction.values[0];
+
+        return await createTicket(interaction, categoryValue);
       }
     }
 
@@ -610,23 +701,39 @@ client.on(Events.InteractionCreate, async interaction => {
       }
 
       const embed = new EmbedBuilder()
-        .setColor(0x3498db)
-        .setTitle("🎫 مركز الدعم الفني")
+        .setColor(0x5865f2)
+        .setTitle("🎫 مركز خدمة العملاء")
         .setDescription(
-          "هل تحتاج إلى مساعدة؟\n\n" +
-          "اضغط الزر بالأسفل لفتح تذكرة جديدة.\n" +
-          "📩 فريق الدعم سيساعدك."
+          "مرحباً بك في مركز خدمة العملاء!\n\n" +
+          "نحن هنا لمساعدتك والإجابة عن استفساراتك.\n\n" +
+          "**كيف تحصل على المساعدة؟**\n" +
+          "1. اختر القسم المناسب من القائمة أدناه.\n" +
+          "2. سيتم فتح قناة خاصة بك.\n" +
+          "3. اشرح طلبك وانتظر رد فريق الدعم.\n\n" +
+          "━━━━━━━━━━━━━━━━━━━━\n" +
+          "🔐 جميع التذاكر خاصة.\n" +
+          "⚡ اختر القسم الصحيح لتسريع خدمتك.\n" +
+          "📩 يرجى عدم فتح أكثر من تذكرة لنفس المشكلة."
         )
         .setThumbnail(client.user.displayAvatarURL())
-        .setFooter({ text: "JT-BOT Support" });
+        .setImage(TICKET_GIF)
+        .setFooter({ text: "JT-BOT • Customer Service" })
+        .setTimestamp();
 
-      const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId("ticket_create")
-          .setLabel("فتح تذكرة")
-          .setEmoji("🎫")
-          .setStyle(ButtonStyle.Primary)
-      );
+      const selectMenu = new StringSelectMenuBuilder()
+        .setCustomId("ticket_category_select")
+        .setPlaceholder("🎫 اختر القسم الذي تحتاج المساعدة فيه")
+        .addOptions(
+          TICKET_TYPES.map(type => ({
+            label: type.label,
+            value: type.value,
+            emoji: type.emoji,
+            description: type.description
+          }))
+        );
+
+      const row = new ActionRowBuilder()
+        .addComponents(selectMenu);
 
       await interaction.channel.send({
         embeds: [embed],
@@ -634,7 +741,7 @@ client.on(Events.InteractionCreate, async interaction => {
       });
 
       return interaction.reply({
-        content: "✅ تم إرسال لوحة التذاكر.",
+        content: "✅ تم نشر لوحة التذاكر بنجاح!",
         ephemeral: true
       });
     }
