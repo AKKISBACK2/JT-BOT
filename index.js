@@ -48,6 +48,10 @@ const PORT = process.env.PORT || 3000;
 
 const TICKET_GIF = "https://i.imgur.com/QFcF3WQ.gif";
 
+// Roles given automatically after an application decision
+const STAFF_TEAM_ROLE_ID = process.env.STAFF_TEAM_ROLE_ID || "1580916236450009118";
+const REJECTED_ROLE_ID = process.env.REJECTED_ROLE_ID || "1581745858297331722";
+
 const NEON = {
   purple: 0x8B5CF6,
   darkPurple: 0x5B21B6,
@@ -862,6 +866,17 @@ async function handleApplicationDecision(interaction, decision, applicationId) {
   // ADMIN CONFIRMATION
   // =====================================
 
+  let roleStatus;
+  try {
+    const roleResult = await applyApplicationRoles(interaction.guild.id, application.user_id, accepted);
+    roleStatus = roleResult.applied
+      ? (accepted ? "🎖️ تم إعطاء المتقدم رتبة STAFF-TEAM." : "🚫 تم إعطاء المتقدم رتبة مرفوض.")
+      : `⚠️ ${roleResult.reason}`;
+  } catch (error) {
+    console.error("❌ Application role error:", error.message);
+    roleStatus = "⚠️ تعذر إعطاء الرتبة؛ تأكد أن رتبة البوت أعلى من الرتبة المطلوبة وأن لديه صلاحية Manage Roles.";
+  }
+
   const dmStatus = dmSent
     ? "📩 تم إرسال رسالة خاصة للمتقدم."
     : "⚠️ تعذر إرسال رسالة خاصة؛ قد تكون رسائل العضو الخاصة مغلقة.";
@@ -873,6 +888,7 @@ async function handleApplicationDecision(interaction, decision, applicationId) {
         [
           `تم تحديث حالة طلب التقديم رقم **#${applicationId}** بنجاح.`,
           "",
+          roleStatus,
           dmStatus
         ].join("\n")
       )
@@ -2077,22 +2093,26 @@ app.get("/api/applications", dashboardAuth, dWrap(async (req, res) => {
   res.json({ ok: true, items });
 }));
 
+async function applyApplicationRoles(guildId, userId, accepted) {
+  const guild = client.guilds.cache.get(guildId);
+  const member = await guild?.members.fetch(userId).catch(() => null);
+  if (!member) return { applied: false, reason: "المتقدم غير موجود في السيرفر حالياً." };
+  const staffRole = getSetting(guildId, "trial_role") || STAFF_TEAM_ROLE_ID;
+  const rejectedRole = getSetting(guildId, "rejected_role") || REJECTED_ROLE_ID;
+  const addId = accepted ? staffRole : rejectedRole;
+  const removeId = accepted ? rejectedRole : staffRole;
+  await member.roles.add(addId);
+  if (removeId && removeId !== addId) await member.roles.remove(removeId).catch(() => {});
+  return { applied: true };
+}
+
 async function dReview(id, decision, reason) {
   const application = db.prepare("SELECT * FROM applications WHERE id=?").get(id);
   if (!application) throw dErr(404, "Application not found");
   if (application.status !== "pending") throw dErr(409, "Application already reviewed");
   const accepted = decision === "accept";
   const gid = application.guild_id;
-  const guild = client.guilds.cache.get(gid);
-  const member = await guild?.members.fetch(application.user_id).catch(() => null);
-  const trial = getSetting(gid, "trial_role");
-  const rejected = getSetting(gid, "rejected_role");
-  if (member) {
-    const add = accepted ? trial : rejected;
-    const remove = accepted ? rejected : trial;
-    if (add) await member.roles.add(add);
-    if (remove) await member.roles.remove(remove).catch(() => {});
-  }
+  await applyApplicationRoles(gid, application.user_id, accepted);
   db.prepare("UPDATE applications SET status=? WHERE id=? AND status='pending'").run(accepted ? "accepted" : "rejected", id);
   if (accepted) db.prepare("INSERT OR REPLACE INTO dash_staff(guild_id,user_id) VALUES(?,?)").run(gid, application.user_id);
   else db.prepare("DELETE FROM dash_staff WHERE guild_id=? AND user_id=?").run(gid, application.user_id);
