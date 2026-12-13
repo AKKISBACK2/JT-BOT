@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JUST BOT | لوحة التحكم</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#07070c;--bg2:#0d0d16;--card:rgba(20,16,34,.72);--line:rgba(168,85,247,.28);--p1:#9333ea;--p2:#a855f7;--p3:#c084fc;--tx:#ece8f6;--mut:#9a92b3;--ok:#34d399;--bad:#f43f5e;--warn:#fbbf24}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{font-family:'Cairo',Tahoma,Arial,sans-serif;background:radial-gradient(900px 500px at 85% -10%,rgba(147,51,234,.22),transparent 60%),var(--bg);color:var(--tx);line-height:1.6}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--p3);outline-offset:2px}
+.hidden{display:none!important}
+#login{min-height:100vh;display:grid;place-items:center;padding:20px}
+.lbox{width:100%;max-width:420px;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:28px;backdrop-filter:blur(14px);box-shadow:0 0 60px rgba(147,51,234,.25)}
+.lbox h1{margin:0 0 4px;font-size:28px;font-weight:800;color:var(--p3);text-shadow:0 0 18px rgba(168,85,247,.7)}
+.lbox p{margin:0 0 18px;color:var(--mut)}
+#app{display:grid;grid-template-columns:230px 1fr 360px;min-height:100vh}
+aside.nav{background:var(--bg2);border-inline-end:1px solid var(--line);padding:18px 12px;position:sticky;top:0;height:100vh;overflow:auto}
+.brand{font-weight:800;font-size:20px;color:var(--p3);text-shadow:0 0 14px rgba(168,85,247,.8);padding:6px 10px 16px}
+.nav button{display:flex;gap:10px;align-items:center;width:100%;background:none;border:1px solid transparent;border-radius:10px;padding:10px 12px;margin-bottom:4px;cursor:pointer;color:var(--mut);text-align:start}
+.nav button:hover{color:var(--tx);background:rgba(147,51,234,.1)}
+.nav button.on{color:#fff;background:rgba(147,51,234,.22);border-color:var(--p1);box-shadow:0 0 16px rgba(147,51,234,.35)}
+main{padding:22px;min-width:0}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;gap:10px;flex-wrap:wrap}
+.top h2{margin:0;font-size:24px}
+.badge{font-size:13px;color:var(--mut)}
+.badge i{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--ok);box-shadow:0 0 10px var(--ok);margin-inline-end:6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin-bottom:16px;backdrop-filter:blur(12px)}
+.card h3{margin:0 0 12px;font-size:17px;color:var(--p3)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.stat{border:1px solid var(--line);border-radius:14px;padding:14px;background:rgba(147,51,234,.07)}
+.stat b{display:block;font-size:30px;color:#fff;text-shadow:0 0 16px rgba(168,85,247,.7)}
+.stat span{color:var(--mut);font-size:14px}
+form .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+label{display:block;font-size:13px;color:var(--mut);margin-bottom:10px}
+input,select,textarea{width:100%;margin-top:4px;background:#0a0a12;border:1px solid var(--line);border-radius:10px;padding:9px 11px;color:var(--tx)}
+textarea{min-height:90px;resize:vertical}
+input:focus,select:focus,textarea:focus{border-color:var(--p2);box-shadow:0 0 0 3px rgba(168,85,247,.2)}
+.btn{background:linear-gradient(135deg,var(--p1),var(--p2));border:0;border-radius:10px;padding:9px 18px;font-weight:700;color:#fff;cursor:pointer;box-shadow:0 0 18px rgba(147,51,234,.45)}
+.btn:hover{filter:brightness(1.12)}
+.btn.ghost{background:transparent;border:1px solid var(--line);box-shadow:none;color:var(--tx)}
+.btn.ok{background:#047857;box-shadow:none}.btn.bad{background:#be123c;box-shadow:none}
+.btn.sm{padding:5px 12px;font-size:13px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:start;padding:8px;border-bottom:1px solid rgba(168,85,247,.15);vertical-align:top}
+th{color:var(--p3);font-weight:600}
+.wrap{overflow-x:auto}
+.tag{display:inline-block;padding:1px 10px;border-radius:99px;font-size:12px;border:1px solid var(--line)}
+.PENDING,.MEDIUM,.CLOSED{color:var(--warn)}.ACCEPTED,.OPEN,.LOW{color:var(--ok)}.REJECTED,.HIGH{color:var(--bad)}
+.ans{background:#0a0a12;border-radius:10px;padding:10px;margin:6px 0;font-size:13px;white-space:pre-wrap}
+.mut{color:var(--mut)}
+aside.pv{padding:22px 18px;position:sticky;top:0;height:100vh;overflow:auto;border-inline-start:1px solid var(--line);background:var(--bg2)}
+aside.pv h3{margin:0 0 12px;color:var(--p3);font-size:16px}
+.dc{background:#1a1626;border-radius:10px;padding:14px;direction:rtl}
+.dc .ct{font-size:14px;margin-bottom:6px;white-space:pre-wrap}
+.emb{border-inline-start:4px solid var(--p1);background:#120e1d;border-radius:6px;padding:10px 12px;position:relative}
+.emb .th{position:absolute;inset-inline-start:10px;top:10px;width:54px;height:54px;border-radius:8px;object-fit:cover;background:#2a2140}
+.emb .tt{font-weight:700;margin-bottom:6px;padding-inline-start:64px;min-height:30px}
+.emb .ds{font-size:14px;white-space:pre-wrap;word-break:break-word}
+.emb pre{background:#07070c;border-radius:6px;padding:8px;margin:8px 0;font-family:Consolas,monospace;font-size:13px;white-space:pre-wrap;direction:rtl;text-align:right}
+.emb img.bn{width:100%;border-radius:6px;margin-top:8px;display:block}
+.emb .ft{font-size:12px;color:var(--mut);margin-top:8px}
+.cmp{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.cmp span{background:#2b2342;border-radius:6px;padding:4px 10px;font-size:13px}
+#toast{position:fixed;bottom:18px;inset-inline-start:18px;background:#14102a;border:1px solid var(--p2);border-radius:12px;padding:10px 16px;z-index:9;box-shadow:0 0 22px rgba(147,51,234,.5);max-width:80vw}
+#toast.err{border-color:var(--bad)}
+@media(max-width:1180px){#app{grid-template-columns:200px 1fr}aside.pv{display:none}}
+@media(max-width:760px){#app{grid-template-columns:1fr}aside.nav{position:static;height:auto;display:flex;overflow-x:auto;gap:4px}.brand{display:none}.nav button{white-space:nowrap;width:auto}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<section id="login">
+  <form class="lbox" id="loginForm">
+    <h1>JUST BOT</h1>
+    <p>سجّل الدخول للتحكم في البوت من لوحة واحدة.</p>
+    <label>رابط الـ API<input name="api" value="https://just-bot-6hzp.onrender.com" required></label>
+    <label>رمز الوصول<input name="token" type="password" autocomplete="current-password" required></label>
+    <button class="btn" type="submit">دخول</button>
+    <p id="loginErr" class="mut" style="margin:12px 0 0"></p>
+  </form>
+</section>
+
+<div id="app" class="hidden">
+  <aside class="nav" id="nav"></aside>
+  <main>
+    <div class="top"><h2 id="title"></h2><div class="badge"><i></i><span id="gname">متصل</span> <button class="btn ghost sm" id="logout">تسجيل الخروج</button></div></div>
+    <div id="view"></div>
+  </main>
+  <aside class="pv"><h3>معاينة ديسكورد المباشرة</h3><div id="pv"></div></aside>
+</div>
+<datalist id="dl-chan"></datalist>
+<datalist id="dl-role"></datalist>
+<div id="toast" class="hidden"></div>
+
+<script>
+const BANNER = 'https://i.imgur.com/QFcF3WQ.gif';
+const FOOTER = 'JT-BOT \u2022 PREMIUM SYSTEM';
+const S = { api: '', token: '', info: null, settings: {}, view: 'overview' };
+
+const $ = (s, r) => (r || document).querySelector(s);
+const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const store = {
+  get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) { return; } },
+  del(k) { try { localStorage.removeItem(k); } catch (e) { return; } }
+};
+
+function toast(msg, bad) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = bad ? 'err' : '';
+  clearTimeout(toast.h);
+  toast.h = setTimeout(() => t.classList.add('hidden'), 3800);
+}
+
+async function api(path, method, body) {
+  const res = await fetch(S.api.replace(/\/+$/, '') + '/api' + path, {
+    method: method || 'GET',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + S.token },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = await res.json().catch(() => ({ ok: false, error: 'استجابة غير صالحة' }));
+  if (!res.ok || data.ok === false) throw new Error(data.error || 'فشل الطلب');
+  return data;
+}
+
+async function act(fn, okMsg) {
+  try { const r = await fn(); if (okMsg) toast(okMsg); return r; }
+  catch (e) { toast(e.message, true); return null; }
+}
+
+const MENTION = [
+  ['mention', 'المنشن', 'sel', 'none', [['none', 'بدون'], ['everyone', '@everyone'], ['here', '@here'], ['role', 'رتبة']]],
+  ['mentionRoleId', 'رتبة المنشن', 'role', ''],
+  ['content', 'رسالة فوق البانل', 'text', '']
+];
+
+function field(f) {
+  const [n, l, t, d, o] = f;
+  const v = d == null ? '' : d;
+  if (t === 'area') return '<label>' + l + '<textarea name="' + n + '">' + esc(v) + '</textarea></label>';
+  if (t === 'sel') return '<label>' + l + '<select name="' + n + '">' + o.map((x) => '<option value="' + x[0] + '"' + (x[0] === v ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select></label>';
+  const list = t === 'chan' ? ' list="dl-chan"' : t === 'role' ? ' list="dl-role"' : '';
+  const type = t === 'num' ? 'number' : 'text';
+  return '<label>' + l + '<input name="' + n + '" type="' + type + '" value="' + esc(v) + '"' + list + '></label>';
+}
+
+function form(id, fields, label, pvKind) {
+  return '<form id="' + id + '"' + (pvKind ? ' data-pv="' + pvKind + '"' : '') + '><div class="row">' + fields.map(field).join('') + '</div><div class="actions"><button class="btn" type="submit">' + label + '</button></div></form>';
+}
+
+function collect(f) {
+  const o = {};
+  new FormData(f).forEach((v, k) => { o[k] = typeof v === 'string' ? v.trim() : v; });
+  return o;
+}
+
+function onSubmit(id, fn) {
+  const f = $('#' + id);
+  if (!f) return;
+  f.addEventListener('submit', (e) => { e.preventDefault(); fn(collect(f), f); });
+}
+
+function pvRender(o, kind) {
+  const parts = [];
+  if (o.description) parts.push('<div class="ds">' + esc(o.description) + '</div>');
+  const block = (txt, bullets) => {
+    const ls = String(txt || '').split('\n').map((s) => s.trim()).filter(Boolean).map((s) => (bullets && s[0] !== '\u2022' ? '\u2022 ' + s : s));
+    return ls.length ? '<pre>' + esc(ls.join('\n')) + '</pre>' : '';
+  };
+  parts.push(block(o.steps, false), block(o.rules, true));
+  if (o.notes) parts.push('<div class="ds">' + esc(o.notes) + '</div>');
+  if (o.prize) parts.push('<div class="ds"><b>\ud83c\udf81 \u0627\u0644\u062c\u0627\u0626\u0632\u0629</b>\n' + esc(o.prize) + '</div>');
+  let ment = '';
+  if (o.mention === 'everyone') ment = '@everyone ';
+  if (o.mention === 'here') ment = '@here ';
+  if (o.mention === 'role') ment = '@\u0631\u062a\u0628\u0629 ';
+  const img = o.image === 'none' ? '' : (o.image || S.settings.bannerUrl || BANNER);
+  let comp = '';
+  if (kind === 'application') comp = '<span>\ud83d\udcdd ' + esc(o.buttonLabel || '\u062a\u0642\u062f\u064a\u0645 \u0627\u0644\u0622\u0646') + '</span>';
+  if (kind === 'ticket') comp = '<span>\u2b07 ' + esc(o.placeholder || '\u0627\u062e\u062a\u0631 \u0646\u0648\u0639 \u0627\u0644\u062a\u0630\u0643\u0631\u0629') + '</span>';
+  if (kind === 'tempvoice') comp = '<span>15 \u0632\u0631 \u062a\u062d\u0643\u0645 \u0641\u064a 3 \u0635\u0641\u0648\u0641</span>';
+  if (kind === 'event') comp = '<span>\ud83c\udf89 \u0627\u0646\u0636\u0645\u0627\u0645</span>';
+  if (kind === 'shop') comp = (S.settings.shop || []).slice(0, 5).map((i) => '<span>\ud83d\uded2 ' + esc(i.name) + '</span>').join('');
+  $('#pv').innerHTML = '<div class="dc">' + ((ment + (o.content || '')).trim() ? '<div class="ct">' + esc((ment + (o.content || '')).trim()) + '</div>' : '') +
+    '<div class="emb"><img class="th" alt="" src="' + esc(o.thumbnail || (S.info && S.info.icon) || '') + '" onerror="this.style.display=\'none\'">' +
+    '<div class="tt">' + esc(o.title || '') + '</div>' + parts.join('') +
+    (img ? '<img class="bn" alt="" src="' + esc(img) + '" onerror="this.style.display=\'none\'">' : '') +
+    '<div class="ft">' + FOOTER + '</div></div>' + (comp ? '<div class="cmp">' + comp + '</div>' : '') + '</div>';
+}
+
+function bindPreview() {
+  document.querySelectorAll('form[data-pv]').forEach((f) => {
+    const run = () => pvRender(collect(f), f.dataset.pv);
+    f.addEventListener('input', run);
+    f.addEventListener('focusin', run);
+  });
+  const first = $('form[data-pv]');
+  if (first) pvRender(collect(first), first.dataset.pv);
+  else $('#pv').innerHTML = '<p class="mut">اختر قسماً فيه بانل لعرض المعاينة.</p>';
+}
+
+const VIEWS = [
+  ['overview', '\ud83d\udcca', '\u0646\u0638\u0631\u0629 \u0639\u0627\u0645\u0629'],
+  ['apps', '\ud83d\udcdd', '\u0627\u0644\u062a\u0642\u062f\u064a\u0645\u0627\u062a'],
+  ['tickets', '\ud83c\udfab', '\u0627\u0644\u062a\u0630\u0627\u0643\u0631'],
+  ['tempvoice', '\ud83d\udd0a', 'TempVoice'],
+  ['events', '\ud83c\udf89', '\u0627\u0644\u0641\u0639\u0627\u0644\u064a\u0627\u062a'],
+  ['coins', '\ud83e\ude99', '\u0627\u0644\u0639\u0645\u0644\u0627\u062a \u0648\u0627\u0644\u0645\u062a\u062c\u0631'],
+  ['warnings', '\u26a0\ufe0f', '\u0627\u0644\u062a\u062d\u0630\u064a\u0631\u0627\u062a'],
+  ['setup', '\u2699\ufe0f', '\u0627\u0644\u0625\u0639\u062f\u0627\u062f \u0648\u0627\u0644\u0645\u0633\u0627\u0639\u062f\u0629'],
+  ['custom', '\u2709\ufe0f', '\u0631\u0633\u0627\u0644\u0629 \u0645\u062e\u0635\u0635\u0629']
+];
+
+const R = {};
+
+R.overview = async (el) => {
+  const d = await api('/stats');
+  const st = d.stats;
+  const labels = [['guilds', '\u0627\u0644\u0633\u064a\u0631\u0641\u0631\u0627\u062a'], ['applications', '\u0627\u0644\u062a\u0642\u062f\u064a\u0645\u0627\u062a'], ['warnings', '\u062a\u062d\u0630\u064a\u0631\u0627\u062a \u0646\u0634\u0637\u0629'], ['staff', '\u0627\u0644\u0625\u062f\u0627\u0631\u0629'], ['events', '\u0627\u0644\u0641\u0639\u0627\u0644\u064a\u0627\u062a']];
+  el.innerHTML = '<div class="grid">' + labels.map((l) => '<div class="stat"><b>' + st[l[0]] + '</b><span>' + l[1] + '</span></div>').join('') + '</div>' +
+    '<div class="card" style="margin-top:16px"><h3>\u0622\u062e\u0631 \u0627\u0644\u0633\u062c\u0644\u0627\u062a</h3><div class="wrap"><table><tr><th>#</th><th>\u0627\u0644\u0625\u062c\u0631\u0627\u0621</th><th>\u0627\u0644\u0647\u062f\u0641</th><th>\u062a\u0641\u0627\u0635\u064a\u0644</th><th>\u0627\u0644\u0648\u0642\u062a</th></tr>' +
+    (d.logs.length ? d.logs.map((l) => '<tr><td>' + l.id + '</td><td>' + esc(l.action) + '</td><td>' + esc(l.target) + '</td><td class="mut">' + esc(l.details) + '</td><td class="mut">' + esc(l.created_at) + '</td></tr>').join('') : '<tr><td colspan="5" class="mut">\u0644\u0627 \u062a\u0648\u062c\u062f \u0633\u062c\u0644\u0627\u062a \u0628\u0639\u062f.</td></tr>') + '</table></div></div>';
+};
+
+R.apps = async (el) => {
+  const s = S.settings;
+  el.innerHTML =
+    '<div class="card"><h3>\u0628\u0627\u0646\u0644 \u0627\u0644\u062a\u0642\u062f\u064a\u0645</h3>' + form('fPanel', [
+      ['channelId', '\u0627\u0644\u0642\u0646\u0627\u0629', 'chan', ''],
+      ['title', '\u0627\u0644\u0639\u0646\u0648\u0627\u0646', 'text', '\ud83d\udcdd \u0627\u0644\u062a\u0642\u062f\u064a\u0645 \u0639\u0644\u0649 \u0627\u0644\u0625\u062f\u0627\u0631\u0629'],
+      ['buttonLabel', '\u0646\u0635 \u0627\u0644\u0632\u0631', 'text', '\u062a\u0642\u062f\u064a\u0645 \u0627\u0644\u0622\u0646'],
+      ['image', '\u0627\u0644\u0628\u0627\u0646\u0631', 'text', BANNER],
+      ['description', '\u0627\u0644\u0648\u0635\u0641', 'area', '\u0647\u0644 \u062a\u0631\u064a\u062f \u0627\u0644\u0627\u0646\u0636\u0645\u0627\u0645 \u0644\u0641\u0631\u064a\u0642 \u0627\u0644\u0625\u062f\u0627\u0631\u0629\u061f \u0627\u0636\u063a\u0637 \u0627\u0644\u0632\u0631 \u0623\u062f\u0646\u0627\u0647 \u0648\u0627\u0645\u0644\u0623 \u0627\u0644\u0646\u0645\u0648\u0630\u062c.'],
+      ['rules', '\u0627\u0644\u0634\u0631\u0648\u0637 (\u0633\u0637\u0631 \u0644\u0643\u0644 \u0646\u0642\u0637\u0629)', 'area', '\u0627\u0644\u0639\u0645\u0631 16 \u0633\u0646\u0629 \u0623\u0648 \u0623\u0643\u062b\u0631\n\u0627\u0644\u062a\u0641\u0627\u0639\u0644 \u0627\u0644\u064a\u0648\u0645\u064a \u0641\u064a \u0627\u0644\u0633\u064a\u0631\u0641\u0631\n\u0645\u0639\u0631\u0641\u0629 \u062c\u064a\u062f\u0629 \u0628\u0627\u0644\u0642\u0648\u0627\u0646\u064a\u0646\n\u0627\u0644\u0627\u0644\u062a\u0632\u0627\u0645 \u0648\u0627\u062d\u062a\u0631\u0627\u0645 \u0627\u0644\u0623\u0639\u0636\u0627\u0621']
+    ].concat(MENTION), '\u0625\u0631\u0633\u0627\u0644 \u0627\u0644\u0628\u0627\u0646\u0644', 'application') + '</div>' +
+    '<div class="card"><h3>\u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0627\u0644\u062a\u0642\u062f\u064a\u0645</h3>' + form('fSet', [
+      ['reviewChannelId', '\u0642\u0646\u0627\u0629 \u0627\u0644\u0645\u0631\u0627\u062c\u0639\u0629', 'chan', s.reviewChannelId || ''],
+      ['trialRoleId', '\u0631\u062a\u0628\u0629 \u0627\u0644\u062a\u062c\u0631\u0628\u0629 (\u0639\u0646\u062f \u0627\u0644\u0642\u0628\u0648\u0644)', 'role', s.trialRoleId || ''],
+      ['rejectedRoleId', '\u0631\u062a\u0628\u0629 \u0627\u0644\u0645\u0631\u0641\u0648\u0636\u064a\u0646', 'role', s.rejectedRoleId || ''],
+      ['questions', '\u0623\u0633\u0626\u0644\u0629 \u0627\u0644\u062a\u0642\u062f\u064a\u0645 (\u0633\u0637\u0631 \u0644\u0643\u0644 \u0633\u0624\u0627\u0644)', 'area', (s.questions || ['\u0645\u0627 \u0627\u0633\u0645\u0643\u061f', '\u0643\u0645 \u0639\u0645\u0631\u0643\u061f', '\u0644\u0645\u0627\u0630\u0627 \u062a\u0631\u064a\u062f \u0627\u0644\u0625\u062f\u0627\u0631\u0629\u061f']).join('\n')]
+    ], '\u062d\u0641\u0638 \u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a') + '</div>' +
+    '<div class="card"><h3>\u0637\u0627\u0628\u0648\u0631 \u0627\u0644\u0637\u0644\u0628\u0627\u062a</h3><div class="actions"><select id="stSel" style="width:auto"><option value="PENDING">PENDING</option><option value="ACCEPTED">ACCEPTED</option><option value="REJECTED">REJECTED</option><option value="">\u0627\u0644\u0643\u0644</option></select></div><div id="queue"></div></div>';
+  onSubmit('fPanel', (o) => act(() => api('/panels/application', 'POST', o), '\u062a\u0645 \u0625\u0631\u0633\u0627\u0644 \u0627\u0644\u0628\u0627\u0646\u0644'));
+  onSubmit('fSet', async (o) => {
+    const r = await act(() => api('/settings', 'PUT', { reviewChannelId: o.reviewChannelId, trialRoleId: o.trialRoleId, rejectedRoleId: o.rejectedRoleId, questions: o.questions.split('\n').map((x) => x.trim()).filter(Boolean) }), '\u062a\u0645 \u0627\u0644\u062d\u0641\u0638');
+    if (r) await loadSettings();
+  });
+  const loadQ = async () => {
+    const d = await act(() => api('/applications?status=' + $('#stSel').value));
+    if (!d) return;
+    $('#queue').innerHTML = d.items.length ? '<div class="wrap"><table><tr><th>#</th><th>\u0627\u0644\u0639\u0636\u0648</th><th>\u0627\u0644\u062d\u0627\u0644\u0629</th><th>\u0627\u0644\u0625\u062c\u0627\u0628\u0627\u062a</th><th></th></tr>' + d.items.map((a) => {
+      const ans = Array.isArray(a.answers) ? a.answers.map((x, i) => '<div class="ans">' + (i + 1) + '. ' + esc(typeof x === 'object' ? JSON.stringify(x) : x) + '</div>').join('') : '<div class="ans">' + esc(JSON.stringify(a.answers)) + '</div>';
+      return '<tr><td>' + a.id + '</td><td>' + esc(a.username || '') + '<div class="mut">' + esc(a.user_id) + '</div></td><td><span class="tag ' + a.status + '">' + a.status + '</span>' + (a.reason ? '<div class="mut">' + esc(a.reason) + '</div>' : '') + '</td><td>' + ans + '</td><td>' + (a.status === 'PENDING' ? '<div class="actions"><button class="btn ok sm" data-ac="accept" data-id="' + a.id + '">\u0642\u0628\u0648\u0644</button><button class="btn bad sm" data-ac="reject" data-id="' + a.id + '">\u0631\u0641\u0636</button></div>' : '') + '</td></tr>';
+    }).join('') + '</table></div>' : '<p class="mut">\u0644\u0627 \u062a\u0648\u062c\u062f \u0637\u0644\u0628\u0627\u062a \u0628\u0647\u0630\u0647 \u0627\u0644\u062d\u0627\u0644\u0629.</p>';
+    document.querySelectorAll('[data-ac]').forEach((b) => b.addEventListener('click', async () => {
+      const reject = b.dataset.ac === 'reject';
+      const reason = reject ? prompt('\u0633\u0628\u0628 \u0627\u0644\u0631\u0641\u0636 (\u0627\u062e\u062a\u064a\u0627\u0631\u064a)') : '';
+      if (reject && reason === null) return;
+      const r = await act(() => api('/applications/' + b.dataset.id + '/' + b.dataset.ac, 'POST', { reason }), reject ? '\u062a\u0645 \u0627\u0644\u0631\u0641\u0636' : '\u062a\u0645 \u0627\u0644\u0642\u0628\u0648\u0644');
+      if (r) loadQ();
+    }));
+  };
+  $('#stSel').addEventListener('change', loadQ);
+  loadQ();
+};
+
+R.tickets = async (el) => {
+  el.innerHTML = '<div class="card"><h3>\u0628\u0627\u0646\u0644 \u062e\u062f\u0645\u0629 \u0627\u0644\u0639\u0645\u0644\u0627\u0621</h3>' + form('fT', [
+    ['channelId', '\u0627\u0644\u0642\u0646\u0627\u0629', 'chan', ''],
+    ['title', '\u0627\u0644\u0639\u0646\u0648\u0627\u0646', 'text', '\ud83c\udfab \u0645\u0631\u0643\u0632 \u062e\u062f\u0645\u0647 \u0627\u0644\u0639\u0645\u0644\u0627\u0621'],
+    ['image', '\u0627\u0644\u0628\u0627\u0646\u0631', 'text', BANNER],
+    ['description', '\u0627\u0644\u0648\u0635\u0641', 'area', '\u0646\u062d\u0646 \u0647\u0646\u0627 \u0644\u062e\u062f\u0645\u062a\u0643. \u0627\u062a\u0628\u0639 \u0627\u0644\u062e\u0637\u0648\u0627\u062a \u0644\u0641\u062a\u062d \u062a\u0630\u0643\u0631\u0629.'],
+    ['steps', '\u0627\u0644\u062e\u0637\u0648\u0627\u062a', 'area', '01 \u0627\u062e\u062a\u0631 \u0646\u0648\u0639 \u0627\u0644\u062a\u0630\u0643\u0631\u0629 \u0645\u0646 \u0627\u0644\u0642\u0627\u0626\u0645\u0629\n02 \u0627\u0634\u0631\u062d \u0645\u0634\u0643\u0644\u062a\u0643 \u0628\u0627\u0644\u062a\u0641\u0635\u064a\u0644\n03 \u0627\u0646\u062a\u0638\u0631 \u0631\u062f \u0627\u0644\u0641\u0631\u064a\u0642\n04 \u0623\u063a\u0644\u0642 \u0627\u0644\u062a\u0630\u0643\u0631\u0629 \u0628\u0639\u062f \u062d\u0644 \u0627\u0644\u0645\u0634\u0643\u0644\u0629'],
+    ['notes', '\u0645\u0644\u0627\u062d\u0638\u0627\u062a', 'area', '\u26a0\ufe0f \u0641\u062a\u062d \u062a\u0630\u0643\u0631\u0629 \u0628\u062f\u0648\u0646 \u0633\u0628\u0628 \u064a\u0639\u0631\u0636\u0643 \u0644\u0644\u0645\u062d\u0627\u0633\u0628\u0629.'],
+  ].concat(MENTION), '\u0625\u0631\u0633\u0627\u0644 \u0627\u0644\u0628\u0627\u0646\u0644', 'ticket') + '</div>';
+  onSubmit('fT', (o) => act(() => api('/panels/ticket', 'POST', o), '\u062a\u0645 \u0625\u0631\u0633\u0627\u0644 \u0627\u0644\u0628\u0627\u0646\u0644'));
+};
+
+R.tempvoice = async (el) => {
+  const s = S.settings;
+  el.innerHTML = '<div class="card"><h3>\u0625\u0639\u062f\u0627\u062f \u0627\u0644\u0631\u0648\u0645 \u0627\u0644\u0645\u0624\u0642\u062a</h3>' + form('fTs', [
+    ['temp_voice_channel_id', '\u0631\u0648\u0645 \u0627\u0644\u0625\u0646\u0634\u0627\u0621 (Join to create)', 'chan', s.temp_voice_channel_id || ''],
+    ['temp_voice_category_id', '\u0643\u0627\u062a\u064a\u062c\u0648\u0631\u064a \u0627\u0644\u0631\u0648\u0645\u0627\u062a', 'chan', s.temp_voice_category_id || '']
+  ], '\u062d\u0641\u0638') + '</div><div class="card"><h3>\u0644\u0648\u062d\u0629 \u0627\u0644\u062a\u062d\u0643\u0645</h3>' + form('fTp', [
+    ['channelId', '\u0627\u0644\u0642\u0646\u0627\u0629', 'chan', ''],
+    ['title', '\u0627\u0644\u0639\u0646\u0648\u0627\u0646', 'text', '\ud83d\udd0a \u0627\u0644\u062a\u062d\u0643\u0645 \u0641\u064a \u0631\u0648\u0645\u0643 \u0627\u0644\u0645\u0624\u0642\u062a'],
+    ['image', '\u0627\u0644\u0628\u0627\u0646\u0631', 'text', BANNER],
+    ['description', '\u0627\u0644\u0648\u0635\u0641', 'area', '\u0627\u062f\u062e\u0644 \u0631\u0648\u0645 \u0627\u0644\u0625\u0646\u0634\u0627\u0621 \u062b\u0645 \u062a\u062d\u0643\u0645 \u0628\u0631\u0648\u0645\u0643 \u0645\u0646 \u0627\u0644\u0623\u0632\u0631\u0627\u0631 \u0623\u062f\u0646\u0627\u0647.'],
+    ['rules', '\u0645\u0644\u0627\u062d\u0638\u0627\u062a', 'area', '\u0627\u0644\u0623\u0632\u0631\u0627\u0631 \u0644\u0635\u0627\u062d\u0628 \u0627\u0644\u0631\u0648\u0645 \u0641\u0642\u0637\n\u064a\u062a\u0645 \u062d\u0630\u0641 \u0627\u0644\u0631\u0648\u0645 \u0639\u0646\u062f \u062e\u0644\u0648\u0647']
+  ].concat(MENTION), '\u0625\u0631\u0633\u0627\u0644 \u0644\u0648\u062d\u0629 \u0627\u0644\u062a\u062d\u0643\u0645', 'tempvoice') + '</div>';
+  onSubmit('fTs', async (o) => { if (await act(() => api('/settings', 'PUT', o), '\u062a\u0645 \u0627\u0644\u062d\u0641\u0638')) loadSettings(); });
+  onSubmit('fTp', (o) => act(() => api('/panels/tempvoice', 'POST', o), '\u062a\u0645 \u0625\u0631\u0633\u0627\u0644 \u0644\u0648\u062d\u0629 \u0627\u0644\u062a\u062d\u0643\u0645'));
+};
+
+R.events = async (el) => {
+  el.innerHTML = '<div class="card"><h3>\u0625\u0646\u0634\u0627\u0621 \u0641\u0639\u0627\u0644\u064a\u0629</h3>' + form('fE', [
+    ['channelId', '\u0627\u0644\u0642\u0646\u0627\u0629', 'chan', ''],
+    ['title', '\u0627\u0644\u0639\u0646\u0648\u0627\u0646', 'text', ''],
+    ['prize', '\u0627\u0644\u062c\u0627\u0626\u0632\u0629', 'text', ''],
+    ['image', '\u0627\u0644\u0628\u0627\u0646\u0631', 'text', BANNER],
+    ['description', '\u0627\u0644\u0648\u0635\u0641', 'area', '']
+  ].concat(MENTION), '\u0625\u0646\u0634\u0627\u0621 \u0627\u0644\u0641\u0639\u0627\u0644\u064a\u0629', 'event') + '</div><div class="card"><h3>\u0627\u0644\u0641\u0639\u0627\u0644\u064a\u0627\u062a</h3><div id="evList"></div></div>';
+  const load = async () => {
+    const d = await act(() => api('/events'));
+    if (!d) return;
+    $('#evList').innerHTML = d.items.length ? '<div class="wrap"><table><tr><th>#</th><th>\u0627\u0644\u0639\u0646\u0648\u0627\u0646</th><th>\u0627\u0644\u062c\u0627\u0626\u0632\u0629</th><th>\u0627\u0644\u0645\u0634\u0627\u0631\u0643\u0648\u0646</th><th>\u0627\u0644\u062d\u0627\u0644\u0629</th><th></th></tr>' + d.items.map((e) => '<tr><td>' + e.id + '</td><td>' + esc(e.title) + '</td><td>' + esc(e.description) + '</td><td>' + e.participants + '</td><td><span class="tag ' + e.status + '">' + e.status + '</span></td><td><button class="btn ghost sm" data-tg="' + e.id + '">' + (e.status === 'OPEN' ? '\u0625\u063a\u0644\u0627\u0642' : '\u0641\u062a\u062d') + '</button></td></tr>').join('') + '</table></div>' : '<p class="mut">\u0644\u0627 \u062a\u0648\u062c\u062f \u0641\u0639\u0627\u0644\u064a\u0627\u062a.</p>';
+    document.querySelectorAll('[data-tg]').forEach((b) => b.addEventListener('click', async () => { if (await act(() => api('/events/' + b.dataset.tg + '/toggle', 'POST'), '\u062a\u0645 \u062a\u063a\u064a\u064a\u0631 \u0627\u0644\u062d\u0627\u0644\u0629')) load(); }));
+  };
+  onSubmit('fE', async (o) => { if (await act(() => api('/events', 'POST', o), '\u062a\u0645 \u0625\u0646\u0634\u0627\u0621 \u0627\u0644\u0641\u0639\u0627\u0644\u064a\u0629')) load(); });
+  load();
+};
+
+R.coins = async (el) => {
+  const shop = S.settings.shop || [];
+  el.innerHTML = '<div class="card"><h3>\u0623\u0639\u0644\u0649 \u0627\u0644\u0623\u0631\u0635\u062f\u0629</h3><div id="lb"></div></div>' +
+    '<div class="card"><h3>\u0631\u0635\u064a\u062f \u0639\u0636\u0648</h3>' + form('fB', [['userId', '\u0645\u0639\u0631\u0651\u0641 \u0627\u0644\u0639\u0636\u0648', 'text', ''], ['amount', '\u0627\u0644\u0645\u0628\u0644\u063a', 'num', ''], ['mode', '\u0627\u0644\u0639\u0645\u0644\u064a\u0629', 'sel', '+', [['+', '\u0625\u0636\u0627\u0641\u0629 (+)'], ['-', '\u062e\u0635\u0645 (-)'], ['set', '\u062a\u0639\u064a\u064a\u0646']]]], '\u062a\u0646\u0641\u064a\u0630') +
+    '<div class="actions"><button class="btn ghost sm" id="chk">\u0639\u0631\u0636 \u0627\u0644\u0631\u0635\u064a\u062f</button><button class="btn ghost sm" id="dly">\u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u0645\u0643\u0627\u0641\u0623\u0629 \u0627\u0644\u064a\u0648\u0645\u064a\u0629</button></div><p id="balOut" class="mut"></p></div>' +
+    '<div class="card"><h3>\u0645\u062a\u062c\u0631 \u0627\u0644\u0631\u062a\u0628</h3>' + form('fS', [['shop', '\u0645\u0641\u062a\u0627\u062d|\u0627\u0644\u0627\u0633\u0645|\u0645\u0639\u0631\u0651\u0641 \u0627\u0644\u0631\u062a\u0628\u0629|\u0627\u0644\u0633\u0639\u0631 (\u0633\u0637\u0631 \u0644\u0643\u0644 \u0631\u062a\u0628\u0629)', 'area', shop.map((i) => [i.key, i.name, i.roleId, i.price].join('|')).join('\n')]], '\u062d\u0641\u0638 \u0627\u0644\u0645\u062a\u062c\u0631') + '</div>' +
+    '<div class="card"><h3>\u0625\u0631\u0633\u0627\u0644 \u0628\u0627\u0646\u0644 \u0627\u0644\u0645\u062a\u062c\u0631</h3>' + form('fSp', [['channelId', '\u0627\u0644\u0642\u0646\u0627\u0629', 'chan', ''], ['title', '\u0627\u0644\u0639\u0646\u0648\u0627\u0646', 'text', '\ud83d\uded2 \u0645\u062a\u062c\u0631 \u0627\u0644\u0631\u062a\u0628'], ['image', '\u0627\u0644\u0628\u0627\u0646\u0631', 'text', BANNER], ['description', '\u0627\u0644\u0648\u0635\u0641', 'area', '\u0627\u0634\u062a\u0631\u0650 \u0631\u062a\u0628\u062a\u0643 \u0628\u0627\u0644\u0639\u0645\u0644\u0627\u062a \u0645\u0646 \u0627\u0644\u0623\u0632\u0631\u0627\u0631 \u0623\u062f\u0646\u0627\u0647.']].concat(MENTION), '\u0625\u0631\u0633\u0627\u0644', 'shop') + '</div>' +
+    '<div class="card"><h3>\u0645\u0646\u062d \u0631\u062a\u0628\u0629 / \u0634\u0631\u0627\u0621</h3>' + form('fG', [['userId', '\u0645\u0639\u0631\u0651\u0641 \u0627\u0644\u0639\u0636\u0648', 'text', ''], ['key', '\u0627\u0644\u0639\u0646\u0635\u0631', 'sel', shop[0] ? shop[0].key : '', shop.map((i) => [i.key, i.name])], ['purchase', '\u0627\u0644\u0646\u0648\u0639', 'sel', '', [['', '\u0645\u0646\u062d \u0645\u062c\u0627\u0646\u064a'], ['1', '\u0634\u0631\u0627\u0621 \u0628\u0627\u0644\u0639\u0645\u0644\u0627\u062a']]]], '\u062a\u0646\u0641\u064a\u0630') + '</div>';
+  const lb = async () => {
+    const d = await act(() => api('/coins/leaderboard'));
+    if (d) $('#lb').innerHTML = d.items.length ? '<div class="wrap"><table><tr><th>#</th><th>\u0627\u0644\u0639\u0636\u0648</th><th>\u0627\u0644\u0631\u0635\u064a\u062f</th></tr>' + d.items.map((i) => '<tr><td>' + i.rank + '</td><td>' + esc(i.name) + '<div class="mut">' + esc(i.userId) + '</div></td><td>' + i.balance + '</td></tr>').join('') + '</table></div>' : '<p class="mut">\u0644\u0627 \u062a\u0648\u062c\u062f \u0623\u0631\u0635\u062f\u0629.</p>';
+  };
+  lb();
+  onSubmit('fB', async (o) => { const r = await act(async () => { let n = Math.trunc(Number(o.amount)); if (!Number.isInteger(n) || n < 0) throw new Error('\u0623\u062f\u062e\u0644 \u0645\u0628\u0644\u063a\u0627\u064b \u0635\u062d\u064a\u062d\u0627\u064b'); if (o.mode === '-') n = -n; if (o.mode === 'set') { const cur = await api('/coins/balance/' + encodeURIComponent(o.userId)); n = n - cur.balance; } return api('/coins/adjust', 'POST', { userId: o.userId, amount: n }); }, '\u062a\u0645 \u0627\u0644\u062a\u0639\u062f\u064a\u0644'); if (r) { $('#balOut').textContent = '\u0627\u0644\u0631\u0635\u064a\u062f \u0627\u0644\u062c\u062f\u064a\u062f: ' + r.balance; lb(); } });
+  $('#chk').addEventListener('click', async () => { const id = $('#fB [name=userId]').value.trim(); if (!id) return toast('\u0623\u062f\u062e\u0644 \u0645\u0639\u0631\u0651\u0641 \u0627\u0644\u0639\u0636\u0648', true); const r = await act(() => api('/coins/balance/' + encodeURIComponent(id))); if (r) $('#balOut').textContent = '\u0627\u0644\u0631\u0635\u064a\u062f: ' + r.balance; });
+  $('#dly').addEventListener('click', async () => { const id = $('#fB [name=userId]').value.trim(); if (!id) return toast('\u0623\u062f\u062e\u0644 \u0645\u0639\u0631\u0651\u0641 \u0627\u0644\u0639\u0636\u0648', true); const r = await act(() => api('/coins/daily', 'POST', { userId: id })); if (r) { $('#balOut').textContent = '\u0645\u0643\u0627\u0641\u0623\u0629 ' + r.reward + ' \u2014 \u0627\u0644\u0631\u0635\u064a\u062f: ' + r.balance; lb(); } });
+  onSubmit('fS', async (o) => {
+    const items = o.shop.split('\n').map((l) => l.split('|').map((x) => x.trim())).filter((p) => p[0] && p[1]).map((p) => ({ key: p[0], name: p[1], roleId: p[2] || '', price: Number(p[3]) || 0 }));
+    if (await act(() => api('/settings', 'PUT', { shop: items }), '\u062a\u0645 \u062d\u0641\u0638 \u0627\u0644\u0645\u062a\u062c\u0631')) { await loadSettings(); render('coins'); }
+  });
+  onSubmit('fSp', (o) => act(() => api('/panels/shop', 'POST', o), '\u062a\u0645 \u0625\u0631\u0633\u0627\u0644 \u0628\u0627\u0646\u0644 \u0627\u0644\u0645\u062a\u062c\u0631'));
+  onSubmit('fG', async (o) => { const r = await act(() => api('/shop/grant', 'POST', { userId: o.userId, key: o.key, purchase: !!o.purchase }), '\u062a\u0645 \u0627\u0644\u062a\u0646\u0641\u064a\u0630'); if (r) lb(); });
+};
+
+R.warnings = async (el) => {
+  el.innerHTML = '<div class="card"><h3>\u062a\u062d\u0630\u064a\u0631 \u0639\u0636\u0648</h3>' + form('fW', [['userId', '\u0645\u0639\u0631\u0651\u0641 \u0627\u0644\u0639\u0636\u0648', 'text', ''], ['severity', '\u0627\u0644\u062e\u0637\u0648\u0631\u0629', 'sel', 'LOW', [['LOW', 'LOW'], ['MEDIUM', 'MEDIUM'], ['HIGH', 'HIGH']]], ['evidence', '\u0631\u0627\u0628\u0637 \u0627\u0644\u062f\u0644\u064a\u0644', 'text', ''], ['reason', '\u0627\u0644\u0633\u0628\u0628', 'area', '']], '\u062a\u062d\u0630\u064a\u0631') + '</div><div class="card"><h3>\u0627\u0644\u0633\u062c\u0644</h3><div class="actions"><input id="wf" placeholder="\u062a\u0635\u0641\u064a\u0629 \u062d\u0633\u0628 \u0645\u0639\u0631\u0651\u0641 \u0627\u0644\u0639\u0636\u0648" style="max-width:280px"><button class="btn ghost sm" id="wfb">\u0628\u062d\u062b</button></div><div id="wl"></div></div>';
+  const load = async () => {
+    const d = await act(() => api('/warnings' + ($('#wf').value.trim() ? '?userId=' + encodeURIComponent($('#wf').value.trim()) : '')));
+    if (!d) return;
+    $('#wl').innerHTML = d.items.length ? '<div class="wrap"><table><tr><th>#</th><th>\u0627\u0644\u0639\u0636\u0648</th><th>\u0627\u0644\u062e\u0637\u0648\u0631\u0629</th><th>\u0627\u0644\u0633\u0628\u0628</th><th>\u0627\u0644\u062d\u0627\u0644\u0629</th><th></th></tr>' + d.items.map((w) => '<tr><td>' + w.id + '</td><td>' + esc(w.user_id) + '</td><td><span class="tag ' + w.severity + '">' + w.severity + '</span></td><td>' + esc(w.reason) + (w.evidence ? '<div><a href="' + esc(w.evidence) + '" target="_blank" rel="noopener" style="color:var(--p3)">\u062f\u0644\u064a\u0644</a></div>' : '') + '</td><td>' + (Number(w.active) ? '\u0646\u0634\u0637' : '\u0645\u0644\u063a\u0649') + '</td><td>' + (Number(w.active) ? '<button class="btn bad sm" data-rm="' + w.id + '">\u0625\u0632\u0627\u0644\u0629</button>' : '') + '</td></tr>').join('') + '</table></div>' : '<p class="mut">\u0644\u0627 \u062a\u0648\u062c\u062f \u062a\u062d\u0630\u064a\u0631\u0627\u062a.</p>';
+    document.querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', async () => { if (await act(() => api('/warnings/' + b.dataset.rm, 'DELETE'), '\u062a\u0645\u062a \u0627\u0644\u0625\u0632\u0627\u0644\u0629')) load(); }));
+  };
+  $('#wfb').addEventListener('click', load);
+  onSubmit('fW', async (o, f) => { if (await act(() => api('/warnings', 'POST', o), '\u062a\u0645 \u0627\u0644\u062a\u062d\u0630\u064a\u0631')) { f.reset(); load(); } });
+  load();
+};
+
+R.setup = async (el) => {
+  const s = S.settings;
+  el.innerHTML = '<div class="card"><h3>\u0625\u0639\u062f\u0627\u062f \u0627\u0644\u0633\u064a\u0631\u0641\u0631</h3>' + form('fSu', [
+    ['guildId', '\u0645\u0639\u0631\u0651\u0641 \u0627\u0644\u0633\u064a\u0631\u0641\u0631', 'text', s.guildId || (S.info && S.info.guildId) || ''],
+    ['logChannelId', '\u0642\u0646\u0627\u0629 \u0627\u0644\u0633\u062c\u0644\u0627\u062a', 'chan', s.logChannelId || ''],
+    ['staffRoleId', '\u0631\u062a\u0628\u0629 \u0627\u0644\u0625\u062f\u0627\u0631\u0629', 'role', s.staffRoleId || ''],
+    ['dailyReward', '\u0645\u0643\u0627\u0641\u0623\u0629 /daily', 'num', s.dailyReward || 100],
+    ['bannerUrl', '\u0627\u0644\u0628\u0627\u0646\u0631 \u0627\u0644\u0627\u0641\u062a\u0631\u0627\u0636\u064a', 'text', s.bannerUrl || BANNER]
+  ], '\u062d\u0641\u0638 \u0627\u0644\u0625\u0639\u062f\u0627\u062f') + '</div><div class="card"><h3>\u0628\u0627\u0646\u0644 \u0627\u0644\u0645\u0633\u0627\u0639\u062f\u0629 /help</h3>' + form('fH', [['channelId', '\u0627\u0644\u0642\u0646\u0627\u0629', 'chan', ''], ['title', '\u0627\u0644\u0639\u0646\u0648\u0627\u0646', 'text', '\ud83d\udcd6 \u0623\u0648\u0627\u0645\u0631 JUST BOT'], ['image', '\u0627\u0644\u0628\u0627\u0646\u0631', 'text', BANNER], ['description', '\u0627\u0644\u0648\u0635\u0641', 'area', '\u0647\u0630\u0647 \u0647\u064a \u0623\u0647\u0645 \u0623\u0648\u0627\u0645\u0631 \u0627\u0644\u0628\u0648\u062a.']].concat(MENTION), '\u0625\u0631\u0633\u0627\u0644', 'help') + '</div>';
+  onSubmit('fSu', async (o) => { if (await act(() => api('/setup', 'POST', o), '\u062a\u0645 \u0627\u0644\u062d\u0641\u0638')) loadSettings(); });
+  onSubmit('fH', (o) => act(() => api('/panels/help', 'POST', o), '\u062a\u0645 \u0625\u0631\u0633\u0627\u0644 \u0627\u0644\u0645\u0633\u0627\u0639\u062f\u0629'));
+};
+
+R.custom = async (el) => {
+  el.innerHTML = '<div class="card"><h3>\u0631\u0633\u0627\u0644\u0629 / Embed \u0645\u062e\u0635\u0635</h3>' + form('fC', [
+    ['channelId', '\u0627\u0644\u0642\u0646\u0627\u0629', 'chan', ''],
+    ['title', '\u0627\u0644\u0639\u0646\u0648\u0627\u0646', 'text', ''],
+    ['image', '\u0627\u0644\u0628\u0627\u0646\u0631 (\u0623\u0648 none)', 'text', BANNER],
+    ['thumbnail', '\u0627\u0644\u0635\u0648\u0631\u0629 \u0627\u0644\u0645\u0635\u063a\u0631\u0629', 'text', ''],
+    ['color', '\u0627\u0644\u0644\u0648\u0646', 'text', '#9333ea'],
+    ['description', '\u0627\u0644\u0648\u0635\u0641', 'area', ''],
+    ['rules', '\u0646\u0642\u0627\u0637 \u062f\u0627\u062e\u0644 \u0643\u0648\u062f \u0628\u0644\u0648\u0643 (\u0633\u0637\u0631 \u0644\u0643\u0644 \u0646\u0642\u0637\u0629)', 'area', ''],
+    ['notes', '\u0645\u0644\u0627\u062d\u0638\u0627\u062a', 'area', '']
+  ].concat(MENTION), '\u0625\u0631\u0633\u0627\u0644', 'custom') + '</div>';
+  onSubmit('fC', (o) => act(() => api('/send/embed', 'POST', o), '\u062a\u0645 \u0627\u0644\u0625\u0631\u0633\u0627\u0644'));
+};
+
+async function loadSettings() {
+  const d = await api('/settings');
+  S.settings = d.settings || {};
+}
+
+async function loadInfo() {
+  try {
+    S.info = await api('/guild-info');
+    $('#gname').textContent = S.info.name;
+    $('#dl-chan').innerHTML = S.info.channels.map((c) => '<option value="' + c.id + '">#' + esc(c.name) + '</option>').join('');
+    $('#dl-role').innerHTML = S.info.roles.map((r) => '<option value="' + r.id + '">' + esc(r.name) + '</option>').join('');
+  } catch (e) {
+    S.info = null;
+    toast('\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u0642\u0646\u0648\u0627\u062a \u0627\u0644\u0633\u064a\u0631\u0641\u0631: ' + e.message, true);
+  }
+}
+
+async function render(name) {
+  S.view = name;
+  const v = VIEWS.find((x) => x[0] === name);
+  $('#title').textContent = v[2];
+  document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.v === name));
+  const el = $('#view');
+  el.innerHTML = '<p class="mut">\u062c\u0627\u0631\u064d \u0627\u0644\u062a\u062d\u0645\u064a\u0644...</p>';
+  try { await R[name](el); } catch (e) { el.innerHTML = '<div class="card"><h3>\u062d\u062f\u062b \u062e\u0637\u0623</h3><p>' + esc(e.message) + '</p></div>'; }
+  bindPreview();
+}
+
+async function enter() {
+  $('#login').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+  $('#nav').innerHTML = '<div class="brand">JUST BOT</div>' + VIEWS.map((v) => '<button data-v="' + v[0] + '">' + v[1] + ' ' + v[2] + '</button>').join('');
+  document.querySelectorAll('#nav button').forEach((b) => b.addEventListener('click', () => render(b.dataset.v)));
+  await loadSettings();
+  await loadInfo();
+  render('overview');
+}
+
+$('#loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const o = collect(e.target);
+  S.api = o.api;
+  S.token = o.token;
+  $('#loginErr').textContent = '';
+  try {
+    await api('/settings');
+    store.set('jb_api', S.api);
+    store.set('jb_token', S.token);
+    enter();
+  } catch (err) {
+    $('#loginErr').textContent = 'تعذر الدخول: ' + err.message;
+  }
+});
+
+$('#logout').addEventListener('click', () => {
+  store.del('jb_token');
+  location.reload();
+});
+
+(function init() {
+  const a = store.get('jb_api');
+  const t = store.get('jb_token');
+  if (a) $('#loginForm [name=api]').value = a;
+  if (a && t) {
+    S.api = a;
+    S.token = t;
+    api('/settings').then(enter).catch(() => { $('#loginForm [name=token]').value = ''; });
+  }
+})();
+</script>
+</body>
+</html>
