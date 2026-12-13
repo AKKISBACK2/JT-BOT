@@ -888,6 +888,8 @@ async function handleApplicationDecision(interaction, decision, applicationId) {
 client.on(Events.InteractionCreate, async interaction => {
   try {
 
+    if (await handleDashboardInteraction(interaction)) return;
+
     // BUTTONS
 
     if (interaction.isButton()) {
@@ -1602,7 +1604,7 @@ client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
       const room = await guild.channels.create({
         name: `🔊・${newState.member.user.username}`,
         type: ChannelType.GuildVoice,
-        parent: newState.channel.parentId || undefined,
+        parent: getSetting(guild.id, "tempvoice_category") || newState.channel.parentId || undefined,
         permissionOverwrites: [
           {
             id: newState.member.id,
@@ -1686,7 +1688,7 @@ app.get("/health", (req, res) => {
 
 // DASHBOARD STATISTICS
 
-app.get("/api/stats", dashboardAuth, (req, res) => {
+app.get("/api/stats-legacy", dashboardAuth, (req, res) => {
   const warnings = db.prepare(
     "SELECT COUNT(*) AS count FROM warnings"
   ).get().count;
@@ -1784,6 +1786,600 @@ app.get("/api/guilds/:guildId/events", dashboardAuth, (req, res) => {
 
   res.json({ success: true, events });
 });
+
+// =====================================
+// NEON DASHBOARD API
+// =====================================
+
+const { UserSelectMenuBuilder } = require("discord.js");
+
+const DASH_PURPLE = 0x9333ea;
+const DASH_FOOTER = "JT-BOT • PREMIUM SYSTEM";
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS dash_audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT, action TEXT NOT NULL,
+  target TEXT, details TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS dash_staff (
+  guild_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (guild_id, user_id)
+);
+`);
+
+function addColumnIfMissing(table, column, definition) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some(c => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+addColumnIfMissing("events", "channel_id", "TEXT");
+addColumnIfMissing("events", "message_id", "TEXT");
+addColumnIfMissing("events", "status", "TEXT DEFAULT 'OPEN'");
+addColumnIfMissing("events", "participants", "TEXT DEFAULT '[]'");
+addColumnIfMissing("warnings", "level", "TEXT DEFAULT 'LOW'");
+addColumnIfMissing("warnings", "evidence_url", "TEXT");
+
+const DASH_KEYS = {
+  reviewChannelId: "application_channel",
+  trialRoleId: "trial_role",
+  rejectedRoleId: "rejected_role",
+  temp_voice_channel_id: "tempvoice_channel",
+  temp_voice_category_id: "tempvoice_category",
+  logChannelId: "log_channel",
+  staffRoleId: "staff_role",
+  dailyReward: "daily_reward",
+  bannerUrl: "banner_url",
+  shop: "shop_items",
+  questions: "application_questions"
+};
+
+const DEFAULT_SHOP = [
+  { key: "vip", name: "VIP", roleId: "", price: 1000 },
+  { key: "vip_plus", name: "VIP+", roleId: "", price: 2500 },
+  { key: "vip_plus_plus", name: "VIP++", roleId: "", price: 5000 },
+  { key: "master_vip", name: "MASTER | VIP", roleId: "", price: 10000 },
+  { key: "juster", name: "JUSTER", roleId: "", price: 25000 }
+];
+
+const HELP_LINES = [
+  "/application-panel  ->  لوحة التقديم",
+  "/ticket-panel  ->  لوحة التذاكر",
+  "/tempvoice-setup  ->  الرومات المؤقتة",
+  "/event  ->  إنشاء فعالية",
+  "/balance  ->  الرصيد",
+  "/daily  ->  المكافأة اليومية",
+  "/leaderboard  ->  أغنى الأعضاء",
+  "/warn  ->  تحذير عضو",
+  "/warnings  ->  عرض التحذيرات",
+  "/warning-remove  ->  حذف تحذير",
+  "/setup  ->  دليل الإعداد",
+  "/stats  ->  الإحصائيات"
+];
+
+const TV_BUTTONS = [
+  ["tv_btn_name", "الاسم", "✏️", 2], ["tv_btn_limit", "الحد", "👥", 2], ["tv_btn_privacy", "الخصوصية", "🔒", 2],
+  ["tv_btn_waiting", "الانتظار", "⏳", 2], ["tv_btn_chat", "الشات", "💬", 2], ["tv_btn_trust", "وثوق", "✅", 3],
+  ["tv_btn_untrust", "إلغاء وثوق", "❌", 2], ["tv_btn_invite", "دعوة", "📨", 2], ["tv_btn_kick", "طرد", "👢", 2],
+  ["tv_btn_region", "المنطقة", "🌐", 2], ["tv_btn_block", "حظر", "⛔", 2], ["tv_btn_unblock", "فك حظر", "🔓", 2],
+  ["tv_btn_claim", "استلام", "👑", 1], ["tv_btn_transfer", "نقل", "🔁", 1], ["tv_btn_delete", "حذف", "🗑️", 4]
+];
+
+const dErr = (status, message) => Object.assign(new Error(message), { status });
+const dWrap = fn => (req, res) =>
+  Promise.resolve(fn(req, res)).catch(error =>
+    res.status(error.status || 400).json({ ok: false, success: false, error: error.message })
+  );
+const dLines = text => String(text || "").split("\n").map(s => s.trim()).filter(Boolean);
+
+function dGid(req) {
+  const id = req.query.guildId || req.body?.guildId || GUILD_ID || client.guilds.cache.first()?.id;
+  if (!id) throw dErr(400, "guildId is required");
+  return String(id);
+}
+function dGuild(gid) {
+  const guild = client.guilds.cache.get(gid);
+  if (!guild) throw dErr(404, "Guild not found");
+  return guild;
+}
+function dChannel(gid, channelId) {
+  if (!channelId) throw dErr(400, "channelId is required");
+  const channel = dGuild(gid).channels.cache.get(channelId);
+  if (!channel || !channel.isTextBased()) throw dErr(404, "Text channel not found");
+  return channel;
+}
+function dAudit(gid, action, target, details) {
+  try {
+    db.prepare("INSERT INTO dash_audit(guild_id,action,target,details) VALUES(?,?,?,?)")
+      .run(gid || "", action, target ? String(target) : "", JSON.stringify(details || {}));
+  } catch (error) {
+    console.error("Audit failed:", error.message);
+  }
+}
+function dCount(sql, ...args) {
+  try { return Number(db.prepare(sql).get(...args).c) || 0; } catch { return 0; }
+}
+function dSettings(gid) {
+  const out = {};
+  for (const [pageKey, dbKey] of Object.entries(DASH_KEYS)) {
+    const raw = getSetting(gid, dbKey);
+    if (raw === null) continue;
+    try { out[pageKey] = (pageKey === "shop" || pageKey === "questions") ? JSON.parse(raw) : raw; }
+    catch { out[pageKey] = raw; }
+  }
+  if (!Array.isArray(out.shop) || !out.shop.length) out.shop = DEFAULT_SHOP;
+  out.guildId = gid;
+  return out;
+}
+
+function dEmbed(o, gid) {
+  const guild = dGuild(gid);
+  const parts = [];
+  if (o.description) parts.push(String(o.description));
+  if (o.steps) parts.push("```\n" + dLines(o.steps).join("\n") + "\n```");
+  if (o.rules) parts.push("```\n" + dLines(o.rules).map(l => (l.startsWith("•") ? l : "• " + l)).join("\n") + "\n```");
+  if (o.notes) parts.push(String(o.notes));
+  const embed = new EmbedBuilder()
+    .setColor(parseInt(String(o.color || "9333ea").replace("#", ""), 16) || DASH_PURPLE)
+    .setFooter({ text: DASH_FOOTER })
+    .setTimestamp();
+  if (o.title) embed.setTitle(String(o.title).slice(0, 256));
+  const description = parts.join("\n\n").slice(0, 4000);
+  if (description) embed.setDescription(description);
+  const thumb = o.thumbnail || guild.iconURL() || client.user.displayAvatarURL();
+  if (thumb) embed.setThumbnail(thumb);
+  if (o.image !== "none") embed.setImage(o.image || getSetting(gid, "banner_url") || TICKET_GIF);
+  if (Array.isArray(o.fields) && o.fields.length) {
+    embed.addFields(o.fields.slice(0, 25).map(f => ({ name: String(f.name).slice(0, 256), value: String(f.value).slice(0, 1024), inline: !!f.inline })));
+  }
+  return embed;
+}
+function dMention(o) {
+  let content = o.content ? String(o.content) : "";
+  const parse = [];
+  const roles = [];
+  if (o.mention === "everyone") { content = "@everyone\n" + content; parse.push("everyone"); }
+  else if (o.mention === "here") { content = "@here\n" + content; parse.push("everyone"); }
+  else if (o.mention === "role" && o.mentionRoleId) { content = `<@&${o.mentionRoleId}>\n` + content; roles.push(String(o.mentionRoleId)); }
+  return { content: content.trim() || undefined, allowedMentions: { parse, roles } };
+}
+function dSend(gid, o, components) {
+  const channel = dChannel(gid, o.channelId);
+  const payload = { ...dMention(o), embeds: [dEmbed(o, gid)] };
+  if (components && components.length) payload.components = components;
+  return channel.send(payload);
+}
+function dEventRow(id, closed) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`event_join_${id}`).setLabel(closed ? "انتهت الفعالية" : "انضمام").setEmoji("🎉")
+      .setStyle(ButtonStyle.Primary).setDisabled(!!closed)
+  );
+}
+
+app.get("/api/health", (req, res) => {
+  res.json({ ok: true, success: true, status: client.isReady() ? "online" : "starting", uptime: process.uptime() });
+});
+
+app.get("/api/guild-info", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const guild = dGuild(gid);
+  res.json({
+    ok: true, guildId: gid, name: guild.name, icon: guild.iconURL() || client.user.displayAvatarURL(),
+    channels: guild.channels.cache.map(c => ({ id: c.id, name: c.name, type: c.type, parent: c.parentId })),
+    roles: guild.roles.cache.map(r => ({ id: r.id, name: r.name }))
+  });
+}));
+
+app.get("/api/settings", dashboardAuth, dWrap(async (req, res) => {
+  res.json({ ok: true, settings: dSettings(dGid(req)) });
+}));
+
+function dSaveSettings(gid, patch) {
+  const saved = [];
+  for (const [pageKey, value] of Object.entries(patch || {})) {
+    const dbKey = DASH_KEYS[pageKey];
+    if (!dbKey || value === undefined || value === null || value === "") continue;
+    setSetting(gid, dbKey, typeof value === "object" ? JSON.stringify(value) : value);
+    saved.push(pageKey);
+  }
+  return saved;
+}
+app.put("/api/settings", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const saved = dSaveSettings(gid, req.body);
+  dAudit(gid, "SETTINGS_UPDATED", null, saved);
+  res.json({ ok: true, saved });
+}));
+app.post("/api/setup", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const saved = dSaveSettings(gid, req.body);
+  dAudit(gid, "SETUP_SAVED", null, saved);
+  res.json({ ok: true, saved });
+}));
+
+app.get("/api/stats", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const logs = db.prepare("SELECT * FROM dash_audit WHERE guild_id=? ORDER BY id DESC LIMIT 20").all(gid);
+  res.json({
+    ok: true, success: true, guildId: gid, logs,
+    bot: { online: client.isReady(), ping: client.ws.ping },
+    stats: {
+      guilds: client.guilds.cache.size,
+      applications: dCount("SELECT COUNT(*) c FROM applications WHERE guild_id=?", gid),
+      warnings: dCount("SELECT COUNT(*) c FROM warnings WHERE guild_id=?", gid),
+      staff: dCount("SELECT COUNT(*) c FROM dash_staff WHERE guild_id=?", gid),
+      events: dCount("SELECT COUNT(*) c FROM events WHERE guild_id=?", gid)
+    }
+  });
+}));
+
+app.post("/api/send/embed", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const message = await dSend(gid, req.body || {}, []);
+  dAudit(gid, "EMBED_SENT", req.body.channelId, { messageId: message.id });
+  res.json({ ok: true, messageId: message.id });
+}));
+
+app.post("/api/panels/:type", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const type = req.params.type;
+  const o = { ...(req.body || {}) };
+  let components = [];
+
+  if (type === "application") {
+    components = [new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("application_open").setLabel(o.buttonLabel || "تقديم طلب").setEmoji("📝").setStyle(ButtonStyle.Primary)
+    )];
+  } else if (type === "ticket") {
+    components = [new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder().setCustomId("ticket_category_select")
+        .setPlaceholder("🎫 اختر القسم الذي تحتاج المساعدة فيه")
+        .addOptions(TICKET_TYPES.map(t => ({ label: t.label, value: t.value, emoji: t.emoji, description: t.description })))
+    )];
+  } else if (type === "tempvoice") {
+    for (let i = 0; i < TV_BUTTONS.length; i += 5) {
+      components.push(new ActionRowBuilder().addComponents(
+        TV_BUTTONS.slice(i, i + 5).map(b => new ButtonBuilder().setCustomId(b[0]).setLabel(b[1]).setEmoji(b[2]).setStyle(b[3]))
+      ));
+    }
+  } else if (type === "shop") {
+    const items = dSettings(gid).shop.slice(0, 5);
+    o.steps = items.map(i => `${i.name} — ${i.price} 🪙`).join("\n");
+    components = [new ActionRowBuilder().addComponents(
+      items.map(i => new ButtonBuilder().setCustomId(`shop_buy_${i.key}`).setLabel(i.name).setEmoji("🛒").setStyle(ButtonStyle.Primary))
+    )];
+  } else if (type === "help") {
+    o.steps = HELP_LINES.join("\n");
+  } else {
+    throw dErr(404, "Unknown panel type");
+  }
+
+  const message = await dSend(gid, o, components);
+  dAudit(gid, `PANEL_${type.toUpperCase()}`, o.channelId, { messageId: message.id });
+  res.json({ ok: true, messageId: message.id });
+}));
+
+app.get("/api/applications", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const want = String(req.query.status || "").toUpperCase();
+  const guild = client.guilds.cache.get(gid);
+  const labels = { age: "العمر", experience: "الخبرة", reason: "سبب التقديم", activity: "النشاط" };
+  const items = db.prepare("SELECT * FROM applications WHERE guild_id=? ORDER BY id DESC LIMIT 100").all(gid)
+    .map(a => {
+      let parsed = {};
+      try { parsed = JSON.parse(a.answers); } catch { parsed = { answers: a.answers }; }
+      return {
+        id: a.id, user_id: a.user_id, username: a.username || guild?.members.cache.get(a.user_id)?.user.username || "",
+        status: String(a.status).toUpperCase(), reason: "",
+        answers: Object.entries(parsed).map(([k, v]) => `${labels[k] || k}: ${v}`)
+      };
+    })
+    .filter(a => !want || a.status === want);
+  res.json({ ok: true, items });
+}));
+
+async function dReview(id, decision, reason) {
+  const application = db.prepare("SELECT * FROM applications WHERE id=?").get(id);
+  if (!application) throw dErr(404, "Application not found");
+  if (application.status !== "pending") throw dErr(409, "Application already reviewed");
+  const accepted = decision === "accept";
+  const gid = application.guild_id;
+  const guild = client.guilds.cache.get(gid);
+  const member = await guild?.members.fetch(application.user_id).catch(() => null);
+  const trial = getSetting(gid, "trial_role");
+  const rejected = getSetting(gid, "rejected_role");
+  if (member) {
+    const add = accepted ? trial : rejected;
+    const remove = accepted ? rejected : trial;
+    if (add) await member.roles.add(add);
+    if (remove) await member.roles.remove(remove).catch(() => {});
+  }
+  db.prepare("UPDATE applications SET status=? WHERE id=? AND status='pending'").run(accepted ? "accepted" : "rejected", id);
+  if (accepted) db.prepare("INSERT OR REPLACE INTO dash_staff(guild_id,user_id) VALUES(?,?)").run(gid, application.user_id);
+  else db.prepare("DELETE FROM dash_staff WHERE guild_id=? AND user_id=?").run(gid, application.user_id);
+  const dm = new EmbedBuilder()
+    .setColor(accepted ? NEON.success : NEON.danger)
+    .setTitle(accepted ? "🎉 تم قبول طلبك" : "📝 بخصوص طلب التقديم")
+    .setDescription(accepted
+      ? "يسعدنا إبلاغك بقبول طلب انضمامك لفريق الإدارة 💜"
+      : `نعتذر، لم يتم قبول طلبك هذه المرة.${reason ? `\n\n**السبب:** ${reason}` : ""}`)
+    .setFooter({ text: "JT-BOT • APPLICATION SYSTEM" })
+    .setTimestamp();
+  const user = await client.users.fetch(application.user_id).catch(() => null);
+  await user?.send({ embeds: [dm] }).catch(() => {});
+  dAudit(gid, accepted ? "APPLICATION_ACCEPTED" : "APPLICATION_REJECTED", application.user_id, { id, reason });
+}
+app.post("/api/applications/:id/accept", dashboardAuth, dWrap(async (req, res) => { await dReview(Number(req.params.id), "accept", ""); res.json({ ok: true }); }));
+app.post("/api/applications/:id/reject", dashboardAuth, dWrap(async (req, res) => { await dReview(Number(req.params.id), "reject", String(req.body?.reason || "")); res.json({ ok: true }); }));
+
+app.get("/api/events", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const items = db.prepare("SELECT * FROM events WHERE guild_id=? ORDER BY id DESC LIMIT 50").all(gid).map(e => {
+    let list = [];
+    try { list = JSON.parse(e.participants || "[]"); } catch { list = []; }
+    return { ...e, status: e.status || "OPEN", participants: list.length };
+  });
+  res.json({ ok: true, items });
+}));
+app.post("/api/events", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const o = req.body || {};
+  if (!o.title) throw dErr(400, "title is required");
+  dChannel(gid, o.channelId);
+  const description = [o.description, o.prize ? `🎁 الجائزة: ${o.prize}` : ""].filter(Boolean).join("\n") || "انضم للفعالية من الزر بالأسفل.";
+  const result = db.prepare("INSERT INTO events(guild_id,channel_id,title,description,created_by,created_at,status,participants) VALUES(?,?,?,?,?,?,'OPEN','[]')")
+    .run(gid, o.channelId, o.title, description, "dashboard", Date.now());
+  const id = result.lastInsertRowid;
+  const fields = o.prize ? [{ name: "🎁 الجائزة", value: String(o.prize) }] : [];
+  const message = await dSend(gid, { ...o, title: `🎉 ${o.title}`, fields }, [dEventRow(id, false)]);
+  db.prepare("UPDATE events SET message_id=? WHERE id=?").run(message.id, id);
+  dAudit(gid, "EVENT_CREATED", id, { title: o.title });
+  res.json({ ok: true, id, messageId: message.id });
+}));
+app.post("/api/events/:id/toggle", dashboardAuth, dWrap(async (req, res) => {
+  const event = db.prepare("SELECT * FROM events WHERE id=?").get(req.params.id);
+  if (!event) throw dErr(404, "Event not found");
+  const next = (event.status || "OPEN") === "OPEN" ? "CLOSED" : "OPEN";
+  db.prepare("UPDATE events SET status=? WHERE id=?").run(next, event.id);
+  try {
+    const channel = client.guilds.cache.get(event.guild_id)?.channels.cache.get(event.channel_id);
+    const message = await channel.messages.fetch(event.message_id);
+    await message.edit({ components: [dEventRow(event.id, next === "CLOSED")] });
+  } catch (error) {
+    console.error("Event message update failed:", error.message);
+  }
+  dAudit(event.guild_id, `EVENT_${next}`, event.id, {});
+  res.json({ ok: true, status: next });
+}));
+
+function dAdjust(gid, userId, amount) {
+  db.prepare(`INSERT INTO economy(guild_id,user_id,balance) VALUES(?,?,MAX(0,?))
+    ON CONFLICT(guild_id,user_id) DO UPDATE SET balance=MAX(0,balance+?)`).run(gid, userId, amount, amount);
+  return getBalance(gid, userId);
+}
+app.get("/api/coins/leaderboard", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const guild = client.guilds.cache.get(gid);
+  const rows = db.prepare("SELECT user_id, balance FROM economy WHERE guild_id=? ORDER BY balance DESC LIMIT 25").all(gid);
+  const items = await Promise.all(rows.map(async (r, i) => {
+    const member = i < 10 ? await guild?.members.fetch(r.user_id).catch(() => null) : null;
+    return { rank: i + 1, userId: r.user_id, balance: r.balance, name: member?.displayName || r.user_id };
+  }));
+  res.json({ ok: true, items });
+}));
+app.get("/api/coins/balance/:userId", dashboardAuth, dWrap(async (req, res) => {
+  res.json({ ok: true, balance: getBalance(dGid(req), req.params.userId) });
+}));
+app.post("/api/coins/adjust", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const { userId } = req.body || {};
+  const amount = Number(req.body?.amount);
+  if (!userId || !Number.isInteger(amount)) throw dErr(400, "userId and an integer amount are required");
+  const balance = dAdjust(gid, userId, amount);
+  dAudit(gid, "COINS_ADJUSTED", userId, { amount, balance });
+  res.json({ ok: true, balance });
+}));
+app.post("/api/coins/daily", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const userId = req.body?.userId;
+  if (!userId) throw dErr(400, "userId is required");
+  const account = db.prepare("SELECT last_daily FROM economy WHERE guild_id=? AND user_id=?").get(gid, userId);
+  if (!req.body.force && account && Date.now() - account.last_daily < 86400000) throw dErr(429, "Daily reward already claimed in the last 24 hours");
+  const reward = Number(getSetting(gid, "daily_reward")) || 250;
+  db.prepare(`INSERT INTO economy(guild_id,user_id,balance,last_daily) VALUES(?,?,?,?)
+    ON CONFLICT(guild_id,user_id) DO UPDATE SET balance=balance+excluded.balance, last_daily=excluded.last_daily`).run(gid, userId, reward, Date.now());
+  dAudit(gid, "DAILY_RECORDED", userId, { reward });
+  res.json({ ok: true, reward, balance: getBalance(gid, userId) });
+}));
+app.post("/api/shop/grant", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const { userId, key, purchase } = req.body || {};
+  const item = dSettings(gid).shop.find(i => String(i.key) === String(key));
+  if (!item) throw dErr(404, "Shop item not found");
+  if (!item.roleId) throw dErr(400, "This item has no role configured");
+  const member = await dGuild(gid).members.fetch(userId).catch(() => null);
+  if (!member) throw dErr(404, "Member not found");
+  let balance = null;
+  if (purchase) {
+    if (getBalance(gid, userId) < Number(item.price)) throw dErr(402, "Insufficient coins");
+    await member.roles.add(item.roleId);
+    balance = dAdjust(gid, userId, -Number(item.price));
+  } else {
+    await member.roles.add(item.roleId);
+  }
+  dAudit(gid, purchase ? "ROLE_PURCHASED" : "ROLE_GRANTED", userId, { key });
+  res.json({ ok: true, balance });
+}));
+
+app.get("/api/warnings", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const rows = req.query.userId
+    ? db.prepare("SELECT * FROM warnings WHERE guild_id=? AND user_id=? ORDER BY id DESC LIMIT 100").all(gid, String(req.query.userId))
+    : db.prepare("SELECT * FROM warnings WHERE guild_id=? ORDER BY id DESC LIMIT 100").all(gid);
+  res.json({ ok: true, items: rows.map(w => ({ ...w, severity: w.level || "LOW", evidence: w.evidence_url || "", active: 1 })) });
+}));
+app.post("/api/warnings", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const { userId, reason, evidence } = req.body || {};
+  const severity = ["LOW", "MEDIUM", "HIGH"].includes(req.body?.severity) ? req.body.severity : "LOW";
+  if (!userId || !reason) throw dErr(400, "userId and reason are required");
+  const result = db.prepare("INSERT INTO warnings(guild_id,user_id,moderator_id,reason,created_at,level,evidence_url) VALUES(?,?,?,?,?,?,?)")
+    .run(gid, userId, "dashboard", reason, Date.now(), severity, evidence || null);
+  dAudit(gid, "WARNING_ADDED", userId, { id: result.lastInsertRowid, severity, reason });
+  res.json({ ok: true, id: result.lastInsertRowid });
+}));
+app.delete("/api/warnings/:id", dashboardAuth, dWrap(async (req, res) => {
+  const row = db.prepare("SELECT * FROM warnings WHERE id=?").get(req.params.id);
+  if (!row) throw dErr(404, "Warning not found");
+  db.prepare("DELETE FROM warnings WHERE id=?").run(row.id);
+  dAudit(row.guild_id, "WARNING_REMOVED", row.user_id, { id: row.id });
+  res.json({ ok: true });
+}));
+
+// =====================================
+// DASHBOARD PANEL INTERACTIONS
+// (events, role shop, temp voice controls)
+// =====================================
+
+async function tvContext(interaction, vcId) {
+  const vc = vcId ? interaction.guild.channels.cache.get(vcId) : interaction.member.voice?.channel;
+  const owner = vc ? getSetting(interaction.guildId, `tempvoice_owner_${vc.id}`) : null;
+  if (!vc || !owner) {
+    await interaction.reply({ embeds: [errorEmbed("ادخل رومك الصوتي المؤقت أولاً ثم استخدم الأزرار.")], ephemeral: true });
+    return null;
+  }
+  return { vc, owner };
+}
+
+async function handleDashboardInteraction(interaction) {
+  if (!interaction.guild) return false;
+
+  if (interaction.isButton() && interaction.customId.startsWith("event_join_")) {
+    const id = Number(interaction.customId.replace("event_join_", ""));
+    const event = db.prepare("SELECT * FROM events WHERE id=? AND guild_id=?").get(id, interaction.guildId);
+    if (!event) { await interaction.reply({ embeds: [errorEmbed("الفعالية غير موجودة.")], ephemeral: true }); return true; }
+    if ((event.status || "OPEN") !== "OPEN") { await interaction.reply({ embeds: [errorEmbed("انتهت هذه الفعالية.")], ephemeral: true }); return true; }
+    let list = [];
+    try { list = JSON.parse(event.participants || "[]"); } catch { list = []; }
+    if (list.includes(interaction.user.id)) { await interaction.reply({ embeds: [errorEmbed("أنت مسجل في الفعالية بالفعل.")], ephemeral: true }); return true; }
+    list.push(interaction.user.id);
+    db.prepare("UPDATE events SET participants=? WHERE id=?").run(JSON.stringify(list), id);
+    await interaction.reply({ embeds: [successEmbed("تم تسجيلك", `أنت الآن ضمن المشاركين (${list.length}).`)], ephemeral: true });
+    return true;
+  }
+
+  if (interaction.isButton() && interaction.customId.startsWith("shop_buy_")) {
+    const key = interaction.customId.replace("shop_buy_", "");
+    const item = dSettings(interaction.guildId).shop.find(i => String(i.key) === key);
+    if (!item || !item.roleId) { await interaction.reply({ embeds: [errorEmbed("هذا العنصر غير متاح حالياً.")], ephemeral: true }); return true; }
+    if (interaction.member.roles.cache.has(item.roleId)) { await interaction.reply({ embeds: [errorEmbed("تملك هذه الرتبة بالفعل.")], ephemeral: true }); return true; }
+    if (getBalance(interaction.guildId, interaction.user.id) < Number(item.price)) { await interaction.reply({ embeds: [errorEmbed("رصيدك غير كافٍ.")], ephemeral: true }); return true; }
+    await interaction.member.roles.add(item.roleId);
+    dAdjust(interaction.guildId, interaction.user.id, -Number(item.price));
+    await interaction.reply({ embeds: [successEmbed("تم الشراء", `حصلت على رتبة **${item.name}** 🎉`)], ephemeral: true });
+    return true;
+  }
+
+  if (interaction.isButton() && interaction.customId.startsWith("tv_btn_")) {
+    const action = interaction.customId.replace("tv_btn_", "");
+    const ctx = await tvContext(interaction);
+    if (!ctx) return true;
+    const { vc, owner } = ctx;
+    if (action === "claim") {
+      if (owner === interaction.user.id) { await interaction.reply({ embeds: [errorEmbed("أنت مالك الروم بالفعل.")], ephemeral: true }); return true; }
+      if (vc.members.has(owner)) { await interaction.reply({ embeds: [errorEmbed("مالك الروم موجود فيه حالياً.")], ephemeral: true }); return true; }
+      setSetting(interaction.guildId, `tempvoice_owner_${vc.id}`, interaction.user.id);
+      await vc.permissionOverwrites.edit(interaction.user.id, { ManageChannels: true, MoveMembers: true, Connect: true, Speak: true });
+      await interaction.reply({ embeds: [successEmbed("تم الاستلام", "أصبحت مالك الروم.")], ephemeral: true });
+      return true;
+    }
+    if (owner !== interaction.user.id) { await interaction.reply({ embeds: [errorEmbed("هذه الأزرار لمالك الروم فقط.")], ephemeral: true }); return true; }
+
+    if (action === "name" || action === "limit") {
+      const modal = new ModalBuilder().setCustomId(`tvmodal_${action}_${vc.id}`).setTitle(action === "name" ? "اسم الروم" : "حد الأعضاء");
+      modal.addComponents(new ActionRowBuilder().addComponents(
+        new TextInputBuilder().setCustomId("value").setLabel(action === "name" ? "الاسم الجديد" : "العدد (0 = بلا حد)")
+          .setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(action === "name" ? 90 : 2)
+      ));
+      await interaction.showModal(modal);
+      return true;
+    }
+    if (["privacy", "waiting", "chat"].includes(action)) {
+      const flag = { privacy: "ViewChannel", waiting: "Connect", chat: "SendMessages" }[action];
+      const label = { privacy: "الظهور للجميع", waiting: "الدخول للجميع", chat: "الكتابة في الشات" }[action];
+      const current = vc.permissionsFor(interaction.guild.id).has(PermissionFlagsBits[flag]);
+      await vc.permissionOverwrites.edit(interaction.guild.id, { [flag]: !current });
+      await interaction.reply({ embeds: [successEmbed("تم التحديث", `${label}: ${!current ? "مفعّل" : "مغلق"}`)], ephemeral: true });
+      return true;
+    }
+    if (action === "delete") {
+      await interaction.reply({ embeds: [successEmbed("تم الحذف", "سيتم حذف الروم الآن.")], ephemeral: true });
+      db.prepare("DELETE FROM settings WHERE guild_id=? AND key=?").run(interaction.guildId, `tempvoice_owner_${vc.id}`);
+      await vc.delete().catch(() => {});
+      return true;
+    }
+    if (action === "region") {
+      const regions = ["automatic", "brazil", "hongkong", "india", "japan", "rotterdam", "singapore", "sydney", "us-east", "us-west"];
+      const menu = new StringSelectMenuBuilder().setCustomId(`tvreg_${vc.id}`).setPlaceholder("اختر المنطقة")
+        .addOptions(regions.map(r => ({ label: r, value: r })));
+      await interaction.reply({ components: [new ActionRowBuilder().addComponents(menu)], ephemeral: true });
+      return true;
+    }
+    const picker = new UserSelectMenuBuilder().setCustomId(`tvusr_${action}_${vc.id}`).setPlaceholder("اختر العضو").setMinValues(1).setMaxValues(1);
+    await interaction.reply({ components: [new ActionRowBuilder().addComponents(picker)], ephemeral: true });
+    return true;
+  }
+
+  if (interaction.isModalSubmit() && interaction.customId.startsWith("tvmodal_")) {
+    const [, action, vcId] = interaction.customId.split("_");
+    const ctx = await tvContext(interaction, vcId);
+    if (!ctx) return true;
+    if (ctx.owner !== interaction.user.id) { await interaction.reply({ embeds: [errorEmbed("هذه الأزرار لمالك الروم فقط.")], ephemeral: true }); return true; }
+    const value = interaction.fields.getTextInputValue("value").trim();
+    if (action === "name") await ctx.vc.setName(value.slice(0, 90));
+    else await ctx.vc.setUserLimit(Math.max(0, Math.min(99, parseInt(value, 10) || 0)));
+    await interaction.reply({ embeds: [successEmbed("تم التحديث", "تم تطبيق التغيير.")], ephemeral: true });
+    return true;
+  }
+
+  if (interaction.isStringSelectMenu() && interaction.customId.startsWith("tvreg_")) {
+    const ctx = await tvContext(interaction, interaction.customId.replace("tvreg_", ""));
+    if (!ctx) return true;
+    if (ctx.owner !== interaction.user.id) { await interaction.reply({ embeds: [errorEmbed("هذه الأزرار لمالك الروم فقط.")], ephemeral: true }); return true; }
+    const region = interaction.values[0];
+    await ctx.vc.setRTCRegion(region === "automatic" ? null : region);
+    await interaction.update({ content: `✅ المنطقة: ${region}`, components: [] });
+    return true;
+  }
+
+  if (interaction.isUserSelectMenu() && interaction.customId.startsWith("tvusr_")) {
+    const [, action, vcId] = interaction.customId.split("_");
+    const ctx = await tvContext(interaction, vcId);
+    if (!ctx) return true;
+    const { vc, owner } = ctx;
+    if (owner !== interaction.user.id) { await interaction.reply({ embeds: [errorEmbed("هذه الأزرار لمالك الروم فقط.")], ephemeral: true }); return true; }
+    const targetId = interaction.values[0];
+    if (targetId === interaction.user.id) { await interaction.update({ content: "⚠️ لا يمكنك اختيار نفسك.", components: [] }); return true; }
+    const target = await interaction.guild.members.fetch(targetId).catch(() => null);
+    if (action === "trust") await vc.permissionOverwrites.edit(targetId, { Connect: true, ViewChannel: true });
+    else if (action === "untrust" || action === "unblock") await vc.permissionOverwrites.delete(targetId).catch(() => {});
+    else if (action === "block") {
+      await vc.permissionOverwrites.edit(targetId, { Connect: false, ViewChannel: false });
+      if (target?.voice.channelId === vc.id) await target.voice.disconnect().catch(() => {});
+    } else if (action === "kick") {
+      if (target?.voice.channelId === vc.id) await target.voice.disconnect().catch(() => {});
+    } else if (action === "invite") {
+      const invite = await vc.createInvite({ maxAge: 3600, maxUses: 1 });
+      await target?.send(`📨 ${interaction.user.username} يدعوك لروم صوتي: ${invite.url}`).catch(() => {});
+    } else if (action === "transfer") {
+      setSetting(interaction.guildId, `tempvoice_owner_${vc.id}`, targetId);
+      await vc.permissionOverwrites.edit(targetId, { ManageChannels: true, MoveMembers: true, Connect: true, Speak: true });
+    }
+    await interaction.update({ content: "✅ تم التنفيذ.", components: [] });
+    return true;
+  }
+
+  return false;
+}
 
 // 404
 
