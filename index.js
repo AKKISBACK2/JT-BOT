@@ -2,7 +2,8 @@
 /**
  * JT-BOT 🚀
  * Discord.js v14 + Express + SQLite
- * Updated Ticket System with GIF + Select Menu
+ * Neon Purple Ticket System
+ * Ticket Claim System
  */
 
 require("dotenv").config();
@@ -43,6 +44,16 @@ const DASHBOARD_TOKEN = process.env.DASHBOARD_TOKEN || "";
 const PORT = process.env.PORT || 3000;
 
 const TICKET_GIF = "https://i.imgur.com/QFcF3WQ.gif";
+
+const NEON = {
+  purple: 0x8B5CF6,
+  darkPurple: 0x5B21B6,
+  black: 0x111018,
+  success: 0x22C55E,
+  danger: 0xEF4444,
+  warning: 0xF59E0B,
+  blue: 0x6366F1
+};
 
 const TICKET_TYPES = [
   {
@@ -140,7 +151,10 @@ CREATE TABLE IF NOT EXISTS tickets (
   channel_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
   status TEXT DEFAULT 'open',
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  category TEXT DEFAULT 'general',
+  claimed_by TEXT,
+  claimed_at INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS applications (
@@ -170,15 +184,33 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 `);
 
-// Upgrade existing tickets table safely.
-const ticketColumns = db.prepare("PRAGMA table_info(tickets)").all();
+// =====================================
+// 🔄 DATABASE MIGRATIONS
+// =====================================
+
+const ticketColumns = db.prepare(
+  "PRAGMA table_info(tickets)"
+).all();
 
 if (!ticketColumns.some(column => column.name === "category")) {
-  db.exec(`
-    ALTER TABLE tickets
-    ADD COLUMN category TEXT DEFAULT 'general'
-  `);
+  db.exec(
+    "ALTER TABLE tickets ADD COLUMN category TEXT DEFAULT 'general'"
+  );
 }
+
+if (!ticketColumns.some(column => column.name === "claimed_by")) {
+  db.exec(
+    "ALTER TABLE tickets ADD COLUMN claimed_by TEXT"
+  );
+}
+
+if (!ticketColumns.some(column => column.name === "claimed_at")) {
+  db.exec(
+    "ALTER TABLE tickets ADD COLUMN claimed_at INTEGER"
+  );
+}
+
+console.log("✅ Database migrations completed!");
 
 // =====================================
 // 🧰 HELPERS
@@ -212,21 +244,37 @@ function isStaff(member) {
     member.permissions.has(PermissionFlagsBits.Administrator);
 }
 
+// =====================================
+// 💜 NEON EMBEDS
+// =====================================
+
+function neonEmbed(title, description) {
+  return new EmbedBuilder()
+    .setColor(NEON.purple)
+    .setTitle(title)
+    .setDescription(description)
+    .setFooter({
+      text: "JT-BOT • PREMIUM SYSTEM"
+    })
+    .setTimestamp();
+}
+
 function successEmbed(title, description) {
   return new EmbedBuilder()
-    .setColor(0x2ecc71)
+    .setColor(NEON.success)
     .setTitle(`✅ ${title}`)
     .setDescription(description)
     .setTimestamp()
-    .setFooter({ text: "JT-BOT System" });
+    .setFooter({ text: "JT-BOT • System" });
 }
 
 function errorEmbed(description) {
   return new EmbedBuilder()
-    .setColor(0xe74c3c)
+    .setColor(NEON.danger)
     .setTitle("❌ حدث خطأ")
     .setDescription(description)
-    .setTimestamp();
+    .setTimestamp()
+    .setFooter({ text: "JT-BOT • System" });
 }
 
 // =====================================
@@ -362,7 +410,7 @@ client.once(Events.ClientReady, async readyClient => {
 
   readyClient.user.setPresence({
     activities: [{
-      name: "🎫 Tickets | 📝 Applications | JT-BOT",
+      name: "💜 JT-BOT • Neon Support",
       type: ActivityType.Watching
     }],
     status: "online"
@@ -471,20 +519,34 @@ async function createTicket(interaction, categoryValue) {
     selectedType.value
   );
 
-  const embed = new EmbedBuilder()
-    .setColor(0x5865f2)
-    .setTitle(`${selectedType.emoji} ${selectedType.label}`)
-    .setDescription(
-      `أهلاً ${user}!\n\n` +
-      "تم إنشاء تذكرتك بنجاح.\n" +
-      `**القسم:** ${selectedType.label}\n\n` +
-      "يرجى كتابة تفاصيل طلبك بوضوح، وسيقوم فريق الدعم بمساعدتك في أقرب وقت.\n\n" +
-      "🔒 حافظ على خصوصية معلوماتك ولا ترسل بيانات حساسة."
-    )
-    .setFooter({ text: "JT-BOT • Support Center" })
-    .setTimestamp();
+  const embed = neonEmbed(
+    `${selectedType.emoji} ${selectedType.label}`,
+    [
+      `أهلاً ${user}!`,
+      "",
+      "تم إنشاء تذكرتك بنجاح.",
+      "",
+      `**القسم:** ${selectedType.label}`,
+      `**صاحب التذكرة:** ${user}`,
+      "**المشرف المستلم:** لم يتم الاستلام بعد",
+      "",
+      "━━━━━━━━━━━━━━━━━━━━",
+      "يرجى كتابة تفاصيل طلبك بوضوح.",
+      "سيقوم فريق الدعم بمساعدتك في أقرب وقت.",
+      "",
+      "🔒 حافظ على خصوصية معلوماتك."
+    ].join("\n")
+  )
+    .setImage(TICKET_GIF)
+    .setThumbnail(client.user.displayAvatarURL());
 
-  const closeRow = new ActionRowBuilder().addComponents(
+  const ticketButtons = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("ticket_claim")
+      .setLabel("استلام التذكرة")
+      .setEmoji("🙋")
+      .setStyle(ButtonStyle.Primary),
+
     new ButtonBuilder()
       .setCustomId("ticket_close")
       .setLabel("إغلاق التذكرة")
@@ -495,11 +557,135 @@ async function createTicket(interaction, categoryValue) {
   await channel.send({
     content: `${user}`,
     embeds: [embed],
-    components: [closeRow]
+    components: [ticketButtons]
   });
 
   return interaction.reply({
-    content: `✅ تم إنشاء تذكرتك: ${channel}`,
+    embeds: [
+      successEmbed(
+        "تم إنشاء تذكرتك!",
+        `🎫 تذكرتك جاهزة: ${channel}`
+      )
+    ],
+    ephemeral: true
+  });
+}
+
+// =====================================
+// 🙋 TICKET CLAIM SYSTEM
+// =====================================
+
+async function claimTicket(interaction) {
+  if (!isStaff(interaction.member)) {
+    return interaction.reply({
+      embeds: [
+        errorEmbed("ليس لديك صلاحية استلام التذاكر.")
+      ],
+      ephemeral: true
+    });
+  }
+
+  const ticket = db.prepare(`
+    SELECT * FROM tickets
+    WHERE channel_id = ?
+    AND guild_id = ?
+    AND status = 'open'
+  `).get(
+    interaction.channel.id,
+    interaction.guild.id
+  );
+
+  if (!ticket) {
+    return interaction.reply({
+      embeds: [
+        errorEmbed("هذه التذكرة غير مسجلة أو مغلقة.")
+      ],
+      ephemeral: true
+    });
+  }
+
+  // Atomic update prevents two staff members
+  // from claiming the same ticket.
+
+  const result = db.prepare(`
+    UPDATE tickets
+    SET claimed_by = ?, claimed_at = ?
+    WHERE channel_id = ?
+    AND guild_id = ?
+    AND status = 'open'
+    AND claimed_by IS NULL
+  `).run(
+    interaction.user.id,
+    Date.now(),
+    interaction.channel.id,
+    interaction.guild.id
+  );
+
+  if (result.changes === 0) {
+    const currentTicket = db.prepare(`
+      SELECT claimed_by FROM tickets
+      WHERE channel_id = ?
+      AND guild_id = ?
+    `).get(
+      interaction.channel.id,
+      interaction.guild.id
+    );
+
+    return interaction.reply({
+      embeds: [
+        errorEmbed(
+          currentTicket?.claimed_by
+            ? `هذه التذكرة مستلمة بالفعل من <@${currentTicket.claimed_by}>.`
+            : "تعذر استلام هذه التذكرة."
+        )
+      ],
+      ephemeral: true
+    });
+  }
+
+  const originalEmbed = interaction.message.embeds[0];
+
+  const updatedEmbed = EmbedBuilder.from(originalEmbed);
+
+  const oldDescription =
+    updatedEmbed.data.description || "";
+
+  const newDescription = oldDescription.replace(
+    "**المشرف المستلم:** لم يتم الاستلام بعد",
+    `**المشرف المستلم:** ${interaction.user}`
+  );
+
+  updatedEmbed
+    .setColor(NEON.success)
+    .setDescription(newDescription);
+
+  const updatedButtons = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("ticket_claimed")
+      .setLabel(`تم الاستلام بواسطة ${interaction.user.username}`)
+      .setEmoji("✅")
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(true),
+
+    new ButtonBuilder()
+      .setCustomId("ticket_close")
+      .setLabel("إغلاق التذكرة")
+      .setEmoji("🔒")
+      .setStyle(ButtonStyle.Danger)
+  );
+
+  await interaction.message.edit({
+    embeds: [updatedEmbed],
+    components: [updatedButtons]
+  });
+
+  return interaction.reply({
+    embeds: [
+      successEmbed(
+        "تم استلام التذكرة",
+        `أصبحت أنت المسؤول عن هذه التذكرة: ${interaction.channel}`
+      )
+    ],
     ephemeral: true
   });
 }
@@ -543,22 +729,41 @@ async function showApplicationModal(interaction) {
 client.on(Events.InteractionCreate, async interaction => {
   try {
 
+    // =================================
     // BUTTONS
+    // =================================
+
     if (interaction.isButton()) {
 
       if (interaction.customId === "application_open") {
         return await showApplicationModal(interaction);
       }
 
+      if (interaction.customId === "ticket_claim") {
+        return await claimTicket(interaction);
+      }
+
+      if (interaction.customId === "ticket_claimed") {
+        return interaction.reply({
+          embeds: [
+            errorEmbed("تم استلام هذه التذكرة بالفعل.")
+          ],
+          ephemeral: true
+        });
+      }
+
       if (interaction.customId === "ticket_close") {
         const ticket = db.prepare(`
           SELECT * FROM tickets
-          WHERE channel_id = ? AND status = 'open'
+          WHERE channel_id = ?
+          AND status = 'open'
         `).get(interaction.channel.id);
 
         if (!ticket) {
           return interaction.reply({
-            embeds: [errorEmbed("هذه التذكرة غير مسجلة أو مغلقة.")],
+            embeds: [
+              errorEmbed("هذه التذكرة غير مسجلة أو مغلقة.")
+            ],
             ephemeral: true
           });
         }
@@ -568,19 +773,25 @@ client.on(Events.InteractionCreate, async interaction => {
           !isStaff(interaction.member)
         ) {
           return interaction.reply({
-            embeds: [errorEmbed("ليس لديك صلاحية إغلاق هذه التذكرة.")],
+            embeds: [
+              errorEmbed("ليس لديك صلاحية إغلاق هذه التذكرة.")
+            ],
             ephemeral: true
           });
         }
 
         db.prepare(`
-          UPDATE tickets SET status = 'closed'
+          UPDATE tickets
+          SET status = 'closed'
           WHERE channel_id = ?
         `).run(interaction.channel.id);
 
         await interaction.reply({
           embeds: [
-            successEmbed("تم إغلاق التذكرة", "سيتم حذف القناة بعد 5 ثوانٍ.")
+            successEmbed(
+              "تم إغلاق التذكرة",
+              "سيتم حذف القناة بعد 5 ثوانٍ."
+            )
           ]
         });
 
@@ -592,7 +803,10 @@ client.on(Events.InteractionCreate, async interaction => {
       }
     }
 
+    // =================================
     // TICKET SELECT MENU
+    // =================================
+
     if (interaction.isStringSelectMenu()) {
       if (interaction.customId === "ticket_category_select") {
         const categoryValue = interaction.values[0];
@@ -601,7 +815,10 @@ client.on(Events.InteractionCreate, async interaction => {
       }
     }
 
+    // =================================
     // MODALS
+    // =================================
+
     if (interaction.isModalSubmit()) {
 
       if (interaction.customId === "application_submit") {
@@ -633,19 +850,20 @@ client.on(Events.InteractionCreate, async interaction => {
           : null;
 
         if (applicationChannel) {
-          const embed = new EmbedBuilder()
-            .setColor(0xf1c40f)
-            .setTitle(`📝 طلب تقديم جديد #${result.lastInsertRowid}`)
-            .setDescription(`المتقدم: ${interaction.user}`)
+          const embed = neonEmbed(
+            `📝 طلب تقديم جديد #${result.lastInsertRowid}`,
+            `**المتقدم:** ${interaction.user}\n**اسم المستخدم:** ${interaction.user.username}`
+          )
             .addFields(
               { name: "🎂 العمر", value: answers.age },
               { name: "💼 الخبرة", value: answers.experience },
               { name: "⭐ سبب التقديم", value: answers.reason },
               { name: "⏰ النشاط", value: answers.activity }
-            )
-            .setTimestamp();
+            );
 
-          await applicationChannel.send({ embeds: [embed] });
+          await applicationChannel.send({
+            embeds: [embed]
+          });
         }
 
         return interaction.reply({
@@ -660,7 +878,10 @@ client.on(Events.InteractionCreate, async interaction => {
       }
     }
 
+    // =================================
     // SLASH COMMANDS
+    // =================================
+
     if (!interaction.isChatInputCommand()) return;
 
     const { commandName, guild, member } = interaction;
@@ -673,17 +894,27 @@ client.on(Events.InteractionCreate, async interaction => {
     }
 
     // SETUP
+
     if (commandName === "setup") {
-      const embed = new EmbedBuilder()
-        .setColor(0x5865f2)
-        .setTitle("⚙️ JT-BOT Setup")
-        .setDescription(
-          "🎫 `/ticket-panel` — لوحة التذاكر\n" +
-          "📝 `/application-panel` — لوحة التقديم\n" +
-          "🔊 `/tempvoice-setup` — الرومات المؤقتة\n" +
-          "📊 `/stats` — الإحصائيات\n" +
-          "📚 `/help` — قائمة الأوامر"
-        );
+      const embed = neonEmbed(
+        "⚙️ JT-BOT SETUP",
+        [
+          "مرحباً بك في نظام إعداد JT-BOT.",
+          "",
+          "**🎫 أنظمة الدعم**",
+          "`/ticket-panel` — لوحة التذاكر",
+          "",
+          "**📝 أنظمة التقديم**",
+          "`/application-panel` — لوحة التقديم",
+          "",
+          "**🔊 أنظمة الصوتيات**",
+          "`/tempvoice-setup` — الرومات المؤقتة",
+          "",
+          "**📊 أنظمة أخرى**",
+          "`/stats` — الإحصائيات",
+          "`/help` — قائمة الأوامر"
+        ].join("\n")
+      );
 
       return interaction.reply({
         embeds: [embed],
@@ -692,33 +923,40 @@ client.on(Events.InteractionCreate, async interaction => {
     }
 
     // TICKET PANEL
+
     if (commandName === "ticket-panel") {
       if (!isStaff(member)) {
         return interaction.reply({
-          embeds: [errorEmbed("تحتاج صلاحية إدارة السيرفر.")],
+          embeds: [
+            errorEmbed("تحتاج صلاحية إدارة السيرفر.")
+          ],
           ephemeral: true
         });
       }
 
-      const embed = new EmbedBuilder()
-        .setColor(0x5865f2)
-        .setTitle("🎫 مركز خدمة العملاء")
-        .setDescription(
-          "مرحباً بك في مركز خدمة العملاء!\n\n" +
-          "نحن هنا لمساعدتك والإجابة عن استفساراتك.\n\n" +
-          "**كيف تحصل على المساعدة؟**\n" +
-          "1. اختر القسم المناسب من القائمة أدناه.\n" +
-          "2. سيتم فتح قناة خاصة بك.\n" +
-          "3. اشرح طلبك وانتظر رد فريق الدعم.\n\n" +
-          "━━━━━━━━━━━━━━━━━━━━\n" +
-          "🔐 جميع التذاكر خاصة.\n" +
-          "⚡ اختر القسم الصحيح لتسريع خدمتك.\n" +
-          "📩 يرجى عدم فتح أكثر من تذكرة لنفس المشكلة."
-        )
+      const embed = neonEmbed(
+        "🎫 مركز خدمة العملاء",
+        [
+          "مرحباً بك في مركز خدمة العملاء!",
+          "",
+          "نحن هنا لمساعدتك والإجابة عن استفساراتك.",
+          "",
+          "**كيف تحصل على المساعدة؟**",
+          "```",
+          "01  اختر القسم المناسب",
+          "02  افتح تذكرتك الخاصة",
+          "03  اشرح مشكلتك بالتفصيل",
+          "04  انتظر فريق الدعم",
+          "```",
+          "",
+          "━━━━━━━━━━━━━━━━━━━━",
+          "🔐 جميع التذاكر خاصة.",
+          "⚡ اختر القسم الصحيح لتسريع خدمتك.",
+          "📩 لا تفتح أكثر من تذكرة لنفس المشكلة."
+        ].join("\n")
+      )
         .setThumbnail(client.user.displayAvatarURL())
-        .setImage(TICKET_GIF)
-        .setFooter({ text: "JT-BOT • Customer Service" })
-        .setTimestamp();
+        .setImage(TICKET_GIF);
 
       const selectMenu = new StringSelectMenuBuilder()
         .setCustomId("ticket_category_select")
@@ -741,35 +979,52 @@ client.on(Events.InteractionCreate, async interaction => {
       });
 
       return interaction.reply({
-        content: "✅ تم نشر لوحة التذاكر بنجاح!",
+        embeds: [
+          successEmbed(
+            "تم نشر لوحة التذاكر",
+            "تم نشر لوحة الدعم بنجاح."
+          )
+        ],
         ephemeral: true
       });
     }
 
     // APPLICATION PANEL
+
     if (commandName === "application-panel") {
       if (!isStaff(member)) {
         return interaction.reply({
-          embeds: [errorEmbed("تحتاج صلاحية إدارة السيرفر.")],
+          embeds: [
+            errorEmbed("تحتاج صلاحية إدارة السيرفر.")
+          ],
           ephemeral: true
         });
       }
 
-      const embed = new EmbedBuilder()
-        .setColor(0xf1c40f)
-        .setTitle("📝 التقديم على الإدارة")
-        .setDescription(
-          "هل ترغب في الانضمام لفريق الإدارة؟\n\n" +
-          "⭐ أرسل طلبك عبر الزر أدناه.\n" +
-          "📌 أجب عن جميع الأسئلة بوضوح."
-        );
+      const embed = neonEmbed(
+        "📝 التقديم على الإدارة",
+        [
+          "هل ترغب في الانضمام إلى فريق الإدارة؟",
+          "",
+          "**قبل التقديم:**",
+          "```",
+          "• أجب عن جميع الأسئلة بصدق.",
+          "• اكتب خبراتك بشكل واضح.",
+          "• تأكد من قدرتك على الالتزام.",
+          "```",
+          "",
+          "اضغط على الزر بالأسفل لبدء التقديم.",
+          "💜 نتمنى لك التوفيق!"
+        ].join("\n")
+      )
+        .setThumbnail(client.user.displayAvatarURL());
 
       const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId("application_open")
           .setLabel("تقديم طلب")
           .setEmoji("📝")
-          .setStyle(ButtonStyle.Success)
+          .setStyle(ButtonStyle.Primary)
       );
 
       await interaction.channel.send({
@@ -778,12 +1033,18 @@ client.on(Events.InteractionCreate, async interaction => {
       });
 
       return interaction.reply({
-        content: "✅ تم إرسال لوحة التقديم.",
+        embeds: [
+          successEmbed(
+            "تم إرسال لوحة التقديم",
+            "تم نشر لوحة التقديم بنجاح."
+          )
+        ],
         ephemeral: true
       });
     }
 
     // WARN
+
     if (commandName === "warn") {
       if (!isStaff(member)) {
         return interaction.reply({
@@ -814,27 +1075,29 @@ client.on(Events.InteractionCreate, async interaction => {
         Date.now()
       );
 
-      const embed = new EmbedBuilder()
-        .setColor(0xe67e22)
-        .setTitle("⚠️ تحذير جديد")
-        .addFields(
-          { name: "👤 العضو", value: `${target}`, inline: true },
-          { name: "🛡️ المشرف", value: `${interaction.user}`, inline: true },
-          { name: "🆔 رقم التحذير", value: `${result.lastInsertRowid}` },
-          { name: "📄 السبب", value: reason }
-        )
-        .setTimestamp();
+      const embed = neonEmbed(
+        "⚠️ تحذير جديد",
+        `تم تسجيل تحذير جديد للعضو ${target}.`
+      ).addFields(
+        { name: "👤 العضو", value: `${target}`, inline: true },
+        { name: "🛡️ المشرف", value: `${interaction.user}`, inline: true },
+        { name: "🆔 رقم التحذير", value: `${result.lastInsertRowid}` },
+        { name: "📄 السبب", value: reason }
+      );
 
       return interaction.reply({ embeds: [embed] });
     }
 
     // WARNINGS
+
     if (commandName === "warnings") {
       const target = interaction.options.getUser("member");
 
       if (target.id !== interaction.user.id && !isStaff(member)) {
         return interaction.reply({
-          embeds: [errorEmbed("يمكنك عرض تحذيراتك فقط.")],
+          embeds: [
+            errorEmbed("يمكنك عرض تحذيراتك فقط.")
+          ],
           ephemeral: true
         });
       }
@@ -852,10 +1115,10 @@ client.on(Events.InteractionCreate, async interaction => {
         ).join("\n\n")
         : "✅ لا توجد تحذيرات لهذا العضو.";
 
-      const embed = new EmbedBuilder()
-        .setColor(0xe67e22)
-        .setTitle(`⚠️ تحذيرات ${target.username}`)
-        .setDescription(description);
+      const embed = neonEmbed(
+        `⚠️ تحذيرات ${target.username}`,
+        description
+      );
 
       return interaction.reply({
         embeds: [embed],
@@ -864,6 +1127,7 @@ client.on(Events.InteractionCreate, async interaction => {
     }
 
     // REMOVE WARNING
+
     if (commandName === "warning-remove") {
       if (!isStaff(member)) {
         return interaction.reply({
@@ -882,7 +1146,10 @@ client.on(Events.InteractionCreate, async interaction => {
       return interaction.reply({
         embeds: [
           result.changes
-            ? successEmbed("تم حذف التحذير", `تم حذف التحذير رقم #${id}.`)
+            ? successEmbed(
+                "تم حذف التحذير",
+                `تم حذف التحذير رقم #${id}.`
+              )
             : errorEmbed("لم يتم العثور على هذا التحذير.")
         ],
         ephemeral: true
@@ -890,23 +1157,23 @@ client.on(Events.InteractionCreate, async interaction => {
     }
 
     // BALANCE
+
     if (commandName === "balance") {
       const target =
         interaction.options.getUser("member") || interaction.user;
 
       const balance = getBalance(guild.id, target.id);
 
-      const embed = new EmbedBuilder()
-        .setColor(0xf1c40f)
-        .setTitle("💰 المحفظة")
-        .setDescription(
-          `${target} لديه **${balance.toLocaleString()}** 🪙`
-        );
+      const embed = neonEmbed(
+        "💰 المحفظة",
+        `${target} لديه **${balance.toLocaleString()}** 🪙`
+      );
 
       return interaction.reply({ embeds: [embed] });
     }
 
     // DAILY
+
     if (commandName === "daily") {
       const now = Date.now();
       const userId = interaction.user.id;
@@ -955,6 +1222,7 @@ client.on(Events.InteractionCreate, async interaction => {
     }
 
     // LEADERBOARD
+
     if (commandName === "leaderboard") {
       const top = db.prepare(`
         SELECT user_id, balance FROM economy
@@ -969,19 +1237,22 @@ client.on(Events.InteractionCreate, async interaction => {
         ).join("\n")
         : "لا توجد أرصدة حتى الآن.";
 
-      const embed = new EmbedBuilder()
-        .setColor(0xf1c40f)
-        .setTitle("🏆 أغنى أعضاء السيرفر")
-        .setDescription(description);
+      const embed = neonEmbed(
+        "🏆 أغنى أعضاء السيرفر",
+        description
+      );
 
       return interaction.reply({ embeds: [embed] });
     }
 
     // EVENT
+
     if (commandName === "event") {
       if (!isStaff(member)) {
         return interaction.reply({
-          embeds: [errorEmbed("ليس لديك صلاحية إنشاء فعالية.")],
+          embeds: [
+            errorEmbed("ليس لديك صلاحية إنشاء فعالية.")
+          ],
           ephemeral: true
         });
       }
@@ -1001,21 +1272,19 @@ client.on(Events.InteractionCreate, async interaction => {
         Date.now()
       );
 
-      const embed = new EmbedBuilder()
-        .setColor(0x9b59b6)
-        .setTitle(`🎉 ${title}`)
-        .setDescription(description)
-        .addFields(
-          { name: "👑 المنظم", value: `${interaction.user}` },
-          { name: "🆔 رقم الفعالية", value: `${result.lastInsertRowid}` }
-        )
-        .setFooter({ text: "JT-BOT Events" })
-        .setTimestamp();
+      const embed = neonEmbed(
+        `🎉 ${title}`,
+        description
+      ).addFields(
+        { name: "👑 المنظم", value: `${interaction.user}` },
+        { name: "🆔 رقم الفعالية", value: `${result.lastInsertRowid}` }
+      );
 
       return interaction.reply({ embeds: [embed] });
     }
 
     // TEMP VOICE SETUP
+
     if (commandName === "tempvoice-setup") {
       if (!isStaff(member)) {
         return interaction.reply({
@@ -1040,6 +1309,7 @@ client.on(Events.InteractionCreate, async interaction => {
     }
 
     // STATS
+
     if (commandName === "stats") {
       const warnings = db.prepare(`
         SELECT COUNT(*) AS count FROM warnings WHERE guild_id = ?
@@ -1053,48 +1323,54 @@ client.on(Events.InteractionCreate, async interaction => {
         SELECT COUNT(*) AS count FROM applications WHERE guild_id = ?
       `).get(guild.id).count;
 
-      const embed = new EmbedBuilder()
-        .setColor(0x5865f2)
-        .setTitle("📊 إحصائيات JT-BOT")
-        .addFields(
-          { name: "👥 الأعضاء", value: `${guild.memberCount}`, inline: true },
-          { name: "🎫 التذاكر", value: `${tickets}`, inline: true },
-          { name: "📝 التقديمات", value: `${applications}`, inline: true },
-          { name: "⚠️ التحذيرات", value: `${warnings}`, inline: true },
-          { name: "🌐 السيرفرات", value: `${client.guilds.cache.size}`, inline: true },
-          { name: "🏓 Ping", value: `${client.ws.ping}ms`, inline: true }
-        )
-        .setTimestamp();
+      const embed = neonEmbed(
+        "📊 إحصائيات JT-BOT",
+        "إليك إحصائيات السيرفر الحالية."
+      ).addFields(
+        { name: "👥 الأعضاء", value: `${guild.memberCount}`, inline: true },
+        { name: "🎫 التذاكر", value: `${tickets}`, inline: true },
+        { name: "📝 التقديمات", value: `${applications}`, inline: true },
+        { name: "⚠️ التحذيرات", value: `${warnings}`, inline: true },
+        { name: "🌐 السيرفرات", value: `${client.guilds.cache.size}`, inline: true },
+        { name: "🏓 Ping", value: `${client.ws.ping}ms`, inline: true }
+      );
 
       return interaction.reply({ embeds: [embed] });
     }
 
     // HELP
+
     if (commandName === "help") {
-      const embed = new EmbedBuilder()
-        .setColor(0x5865f2)
-        .setTitle("📚 قائمة أوامر JT-BOT")
-        .setDescription(
-          "**🎫 التذاكر**\n" +
-          "`/ticket-panel` — لوحة التذاكر\n\n" +
-          "**📝 التقديمات**\n" +
-          "`/application-panel` — لوحة التقديم\n\n" +
-          "**🛡️ الإدارة**\n" +
-          "`/warn` — تحذير عضو\n" +
-          "`/warnings` — عرض التحذيرات\n" +
-          "`/warning-remove` — حذف تحذير\n\n" +
-          "**💰 الاقتصاد**\n" +
-          "`/balance` — الرصيد\n" +
-          "`/daily` — المكافأة اليومية\n" +
-          "`/leaderboard` — قائمة الأغنى\n\n" +
-          "**🎉 الفعاليات**\n" +
-          "`/event` — إنشاء فعالية\n\n" +
-          "**🔊 الصوتيات**\n" +
-          "`/tempvoice-setup` — إعداد الرومات\n\n" +
-          "**📊 أخرى**\n" +
-          "`/stats` — الإحصائيات\n" +
+      const embed = neonEmbed(
+        "📚 قائمة أوامر JT-BOT",
+        [
+          "**🎫 التذاكر**",
+          "`/ticket-panel` — لوحة التذاكر",
+          "",
+          "**📝 التقديمات**",
+          "`/application-panel` — لوحة التقديم",
+          "",
+          "**🛡️ الإدارة**",
+          "`/warn` — تحذير عضو",
+          "`/warnings` — عرض التحذيرات",
+          "`/warning-remove` — حذف تحذير",
+          "",
+          "**💰 الاقتصاد**",
+          "`/balance` — الرصيد",
+          "`/daily` — المكافأة اليومية",
+          "`/leaderboard` — قائمة الأغنى",
+          "",
+          "**🎉 الفعاليات**",
+          "`/event` — إنشاء فعالية",
+          "",
+          "**🔊 الصوتيات**",
+          "`/tempvoice-setup` — إعداد الرومات",
+          "",
+          "**📊 أخرى**",
+          "`/stats` — الإحصائيات",
           "`/setup` — دليل الإعداد"
-        );
+        ].join("\n")
+      );
 
       return interaction.reply({
         embeds: [embed],
@@ -1210,7 +1486,8 @@ function dashboardAuth(req, res, next) {
   next();
 }
 
-// Health check
+// HEALTH CHECK
+
 app.get("/health", (req, res) => {
   res.json({
     success: true,
@@ -1219,7 +1496,8 @@ app.get("/health", (req, res) => {
   });
 });
 
-// Dashboard statistics
+// DASHBOARD STATISTICS
+
 app.get("/api/stats", dashboardAuth, (req, res) => {
   const warnings = db.prepare(
     "SELECT COUNT(*) AS count FROM warnings"
@@ -1253,7 +1531,8 @@ app.get("/api/stats", dashboardAuth, (req, res) => {
   });
 });
 
-// Guild list
+// GUILD LIST
+
 app.get("/api/guilds", dashboardAuth, (req, res) => {
   const guilds = client.guilds.cache.map(guild => ({
     id: guild.id,
@@ -1265,7 +1544,8 @@ app.get("/api/guilds", dashboardAuth, (req, res) => {
   res.json({ success: true, guilds });
 });
 
-// Warnings
+// WARNINGS
+
 app.get("/api/guilds/:guildId/warnings", dashboardAuth, (req, res) => {
   const warnings = db.prepare(`
     SELECT * FROM warnings
@@ -1277,7 +1557,8 @@ app.get("/api/guilds/:guildId/warnings", dashboardAuth, (req, res) => {
   res.json({ success: true, warnings });
 });
 
-// Tickets
+// TICKETS
+
 app.get("/api/guilds/:guildId/tickets", dashboardAuth, (req, res) => {
   const tickets = db.prepare(`
     SELECT * FROM tickets
@@ -1289,7 +1570,8 @@ app.get("/api/guilds/:guildId/tickets", dashboardAuth, (req, res) => {
   res.json({ success: true, tickets });
 });
 
-// Applications
+// APPLICATIONS
+
 app.get("/api/guilds/:guildId/applications", dashboardAuth, (req, res) => {
   const applications = db.prepare(`
     SELECT id, guild_id, user_id, username, status, created_at
@@ -1302,7 +1584,8 @@ app.get("/api/guilds/:guildId/applications", dashboardAuth, (req, res) => {
   res.json({ success: true, applications });
 });
 
-// Events
+// EVENTS
+
 app.get("/api/guilds/:guildId/events", dashboardAuth, (req, res) => {
   const events = db.prepare(`
     SELECT * FROM events
@@ -1315,6 +1598,7 @@ app.get("/api/guilds/:guildId/events", dashboardAuth, (req, res) => {
 });
 
 // 404
+
 app.use((req, res) => {
   res.status(404).json({
     success: false,
@@ -1322,7 +1606,8 @@ app.use((req, res) => {
   });
 });
 
-// Start API
+// START API
+
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`🌐 Dashboard API running on port ${PORT}`);
 });
