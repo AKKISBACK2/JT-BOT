@@ -5,6 +5,7 @@
  * Neon Purple Ticket System
  * Ticket Claim System
  * Application Accept / Reject System
+ * Application DM Notifications
  */
 
 require("dotenv").config();
@@ -697,7 +698,7 @@ async function showApplicationModal(interaction) {
 }
 
 // =====================================
-// APPLICATION ACCEPT / REJECT
+// APPLICATION ACCEPT / REJECT + DM
 // =====================================
 
 async function handleApplicationDecision(interaction, decision, applicationId) {
@@ -731,7 +732,8 @@ async function handleApplicationDecision(interaction, decision, applicationId) {
     });
   }
 
-  const newStatus = decision === "accept" ? "accepted" : "rejected";
+  const accepted = decision === "accept";
+  const newStatus = accepted ? "accepted" : "rejected";
 
   const result = db.prepare(`
     UPDATE applications
@@ -748,36 +750,39 @@ async function handleApplicationDecision(interaction, decision, applicationId) {
     });
   }
 
-  const statusText = decision === "accept"
+  const statusText = accepted
     ? "✅ تم قبول الطلب"
     : "❌ تم رفض الطلب";
 
-  const statusColor = decision === "accept"
+  const statusColor = accepted
     ? NEON.success
     : NEON.danger;
 
+  // تحديث رسالة التقديم في قناة الإدارة
   const updatedEmbed = EmbedBuilder.from(interaction.message.embeds[0]);
 
   updatedEmbed
     .setColor(statusColor)
-    .addFields({
-      name: "📌 حالة الطلب",
-      value: statusText,
-      inline: true
-    })
-    .addFields({
-      name: "👮 بواسطة",
-      value: `${interaction.user}`,
-      inline: true
-    });
+    .addFields(
+      {
+        name: "📌 حالة الطلب",
+        value: statusText,
+        inline: true
+      },
+      {
+        name: "👮 بواسطة",
+        value: `${interaction.user}`,
+        inline: true
+      }
+    );
 
   const disabledButtons = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`application_done_${applicationId}`)
-      .setLabel(decision === "accept" ? "تم القبول" : "تم الرفض")
-      .setEmoji(decision === "accept" ? "✅" : "❌")
+      .setLabel(accepted ? "تم القبول" : "تم الرفض")
+      .setEmoji(accepted ? "✅" : "❌")
       .setStyle(
-        decision === "accept"
+        accepted
           ? ButtonStyle.Success
           : ButtonStyle.Danger
       )
@@ -789,11 +794,87 @@ async function handleApplicationDecision(interaction, decision, applicationId) {
     components: [disabledButtons]
   });
 
+  // =====================================
+  // SEND DM TO APPLICANT
+  // =====================================
+
+  let dmSent = false;
+
+  try {
+    const applicant = await client.users.fetch(application.user_id);
+
+    const dmEmbed = accepted
+      ? new EmbedBuilder()
+          .setColor(NEON.success)
+          .setTitle("🎉 مبروك! تم قبول طلبك")
+          .setDescription([
+            `أهلاً **${application.username}**!`,
+            "",
+            "يسعدنا إبلاغك بأنه تمت الموافقة على طلب انضمامك إلى فريق الإدارة.",
+            "",
+            "💜 نرحب بك ضمن فريقنا!",
+            "",
+            "يرجى متابعة السيرفر لمعرفة الخطوات القادمة."
+          ].join("\n"))
+          .addFields({
+            name: "🆔 رقم الطلب",
+            value: `#${applicationId}`,
+            inline: true
+          })
+          .setFooter({ text: "JT-BOT • APPLICATION SYSTEM" })
+          .setTimestamp()
+      : new EmbedBuilder()
+          .setColor(NEON.danger)
+          .setTitle("📝 بخصوص طلب التقديم")
+          .setDescription([
+            `أهلاً **${application.username}**،`,
+            "",
+            "نشكرك على اهتمامك بالتقديم والانضمام إلى فريق الإدارة.",
+            "",
+            "نعتذر، لم يتم قبول طلبك هذه المرة.",
+            "",
+            "لا يعني ذلك عدم تقديرنا لاهتمامك، ونتمنى لك التوفيق في المرات القادمة.",
+            "",
+            "💜 شكراً لوقتك واهتمامك."
+          ].join("\n"))
+          .addFields({
+            name: "🆔 رقم الطلب",
+            value: `#${applicationId}`,
+            inline: true
+          })
+          .setFooter({ text: "JT-BOT • APPLICATION SYSTEM" })
+          .setTimestamp();
+
+    await applicant.send({
+      embeds: [dmEmbed]
+    });
+
+    dmSent = true;
+
+  } catch (error) {
+    console.log(
+      `⚠️ Could not send application DM to ${application.user_id}:`,
+      error.message
+    );
+  }
+
+  // =====================================
+  // ADMIN CONFIRMATION
+  // =====================================
+
+  const dmStatus = dmSent
+    ? "📩 تم إرسال رسالة خاصة للمتقدم."
+    : "⚠️ تعذر إرسال رسالة خاصة؛ قد تكون رسائل العضو الخاصة مغلقة.";
+
   return interaction.reply({
     embeds: [
       successEmbed(
-        decision === "accept" ? "تم قبول الطلب" : "تم رفض الطلب",
-        `تم تحديث حالة طلب التقديم رقم **#${applicationId}** بنجاح.`
+        accepted ? "تم قبول الطلب" : "تم رفض الطلب",
+        [
+          `تم تحديث حالة طلب التقديم رقم **#${applicationId}** بنجاح.`,
+          "",
+          dmStatus
+        ].join("\n")
       )
     ],
     ephemeral: true
