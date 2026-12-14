@@ -50,6 +50,7 @@ const TICKET_GIF = "https://i.imgur.com/QFcF3WQ.gif";
 
 // Roles given automatically after an application decision
 const STAFF_TEAM_ROLE_ID = process.env.STAFF_TEAM_ROLE_ID || "1580916236450009118";
+const HELPER_ROLE_ID = process.env.HELPER_ROLE_ID || "1580842102504427630";
 const REJECTED_ROLE_ID = process.env.REJECTED_ROLE_ID || "1581745858297331722";
 
 const NEON = {
@@ -870,7 +871,7 @@ async function handleApplicationDecision(interaction, decision, applicationId) {
   try {
     const roleResult = await applyApplicationRoles(interaction.guild.id, application.user_id, accepted);
     roleStatus = roleResult.applied
-      ? (accepted ? "🎖️ تم إعطاء المتقدم رتبة STAFF-TEAM." : "🚫 تم إعطاء المتقدم رتبة مرفوض.")
+      ? (accepted ? "🎖️ تم إعطاء المتقدم رتبتي STAFF-TEAM وHelper." : "🚫 تم إعطاء المتقدم رتبة مرفوض.")
       : `⚠️ ${roleResult.reason}`;
   } catch (error) {
     console.error("❌ Application role error:", error.message);
@@ -2097,12 +2098,13 @@ async function applyApplicationRoles(guildId, userId, accepted) {
   const guild = client.guilds.cache.get(guildId);
   const member = await guild?.members.fetch(userId).catch(() => null);
   if (!member) return { applied: false, reason: "المتقدم غير موجود في السيرفر حالياً." };
-  const staffRole = getSetting(guildId, "trial_role") || STAFF_TEAM_ROLE_ID;
+  const acceptedRoles = [...new Set([getSetting(guildId, "trial_role") || STAFF_TEAM_ROLE_ID, HELPER_ROLE_ID].filter(Boolean))];
   const rejectedRole = getSetting(guildId, "rejected_role") || REJECTED_ROLE_ID;
-  const addId = accepted ? staffRole : rejectedRole;
-  const removeId = accepted ? rejectedRole : staffRole;
-  await member.roles.add(addId);
-  if (removeId && removeId !== addId) await member.roles.remove(removeId).catch(() => {});
+  const toAdd = accepted ? acceptedRoles : [rejectedRole];
+  const toRemove = accepted ? [rejectedRole] : acceptedRoles;
+  await member.roles.add(toAdd);
+  const removable = toRemove.filter(id => id && !toAdd.includes(id) && member.roles.cache.has(id));
+  if (removable.length) await member.roles.remove(removable).catch(() => {});
   return { applied: true };
 }
 
