@@ -2967,11 +2967,12 @@ async function handleFeatureInteraction(interaction) {
 }
 
 // =====================================
-// AI ASSISTANT (Google Gemini API)
+// AI ASSISTANT (Groq first, Gemini as automatic fallback)
 // =====================================
 
-const AI_MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
-const AI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite";
+const GROQ_MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite";
 const AI_MAX_TOKENS = Number(process.env.AI_MAX_TOKENS) || 2048;
 const AI_COOLDOWN_MS = (Number(process.env.AI_COOLDOWN_SECONDS) || 8) * 1000;
 const AI_MAX_PARALLEL = Number(process.env.AI_MAX_PARALLEL) || 4;
@@ -3002,43 +3003,88 @@ function aiSystemPrompt(guildId) {
   ].filter(Boolean).join("\n");
 }
 
-async function callGemini(model, key, body) {
+async function fetchWithTimeout(url, options) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 30000);
   try {
-    return await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify(body),
-      signal: controller.signal
-    });
+    return await fetch(url, { ...options, signal: controller.signal });
   } finally {
     clearTimeout(timeout);
   }
 }
 
-async function askAssistant(guildId, channelId, userName, text) {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) throw new Error("GEMINI_API_KEY is not configured");
-  const history = aiHistory.get(channelId) || [];
-  const userText = `${userName}: ${text}`;
+async function groqAnswer(system, history, userText) {
   const body = {
-    systemInstruction: { parts: [{ text: aiSystemPrompt(guildId) }] },
+    model: GROQ_MODEL,
+    messages: [
+      { role: "system", content: system },
+      ...history.map(m => ({ role: m.role === "model" ? "assistant" : "user", content: m.content })),
+      { role: "user", content: userText }
+    ],
+    max_completion_tokens: AI_MAX_TOKENS
+  };
+  if (GROQ_MODEL.includes("gpt-oss")) body.reasoning_effort = "low";
+  const response = await fetchWithTimeout("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${process.env.GROQ_API_KEY}` },
+    body: JSON.stringify(body)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(`Groq ${response.status}: ${data?.error?.message || "request failed"}`);
+  const answer = String(data?.choices?.[0]?.message?.content || "").trim();
+  if (!answer) throw new Error(`Groq empty response (${data?.choices?.[0]?.finish_reason || "unknown"})`);
+  return answer;
+}
+
+async function geminiAnswer(system, history, userText) {
+  const body = {
+    systemInstruction: { parts: [{ text: system }] },
     contents: [...history, { role: "user", content: userText }].map(m => ({ role: m.role, parts: [{ text: m.content }] })),
     generationConfig: { maxOutputTokens: AI_MAX_TOKENS }
   };
-  let response = await callGemini(AI_MODEL, key, body);
-  if (response.status === 404 && AI_FALLBACK_MODEL && AI_FALLBACK_MODEL !== AI_MODEL) {
-    response = await callGemini(AI_FALLBACK_MODEL, key, body);
+  const call = model => fetchWithTimeout(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY },
+    body: JSON.stringify(body)
+  });
+  let response = await call(GEMINI_MODEL);
+  if (response.status === 404 && GEMINI_FALLBACK_MODEL && GEMINI_FALLBACK_MODEL !== GEMINI_MODEL) {
+    response = await call(GEMINI_FALLBACK_MODEL);
   }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(`AI API ${response.status}: ${data?.error?.message || "request failed"}`);
+  if (!response.ok) throw new Error(`Gemini ${response.status}: ${data?.error?.message || "request failed"}`);
   const parts = data?.candidates?.[0]?.content?.parts || [];
   const answer = parts.filter(p => p.text && !p.thought).map(p => p.text).join("").trim();
-  if (!answer) {
-    const reason = data?.promptFeedback?.blockReason || data?.candidates?.[0]?.finishReason || "empty";
-    throw new Error(`Empty AI response (${reason})`);
+  if (!answer) throw new Error(`Gemini empty response (${data?.promptFeedback?.blockReason || data?.candidates?.[0]?.finishReason || "unknown"})`);
+  return answer;
+}
+
+function aiProviders() {
+  const list = [];
+  if (process.env.GROQ_API_KEY) list.push({ name: "groq", run: groqAnswer });
+  if (process.env.GEMINI_API_KEY) list.push({ name: "gemini", run: geminiAnswer });
+  if (process.env.AI_PROVIDER === "gemini") list.reverse();
+  return list;
+}
+
+async function askAssistant(guildId, channelId, userName, text) {
+  const providers = aiProviders();
+  if (!providers.length) throw new Error("No AI API key is configured");
+  const history = aiHistory.get(channelId) || [];
+  const userText = `${userName}: ${text}`;
+  const system = aiSystemPrompt(guildId);
+  let answer = null;
+  let lastError = null;
+  for (const provider of providers) {
+    try {
+      answer = await provider.run(system, history, userText);
+      break;
+    } catch (error) {
+      lastError = error;
+      console.error(`⚠️ AI provider ${provider.name} failed:`, error.message);
+    }
   }
+  if (!answer) throw lastError;
   history.push({ role: "user", content: userText }, { role: "model", content: answer });
   while (history.length > AI_HISTORY_LIMIT) history.splice(0, 2);
   aiHistory.set(channelId, history);
@@ -3060,7 +3106,7 @@ function splitForDiscord(text, size = 1900) {
 
 function aiAvailability(guildId, userId) {
   if (getSetting(guildId, "ai_enabled") === "0") return "المساعد الذكي متوقف حالياً من الإدارة.";
-  if (!process.env.GEMINI_API_KEY) return "المساعد الذكي غير مفعّل بعد (مفتاح الـ API غير مضبوط).";
+  if (!aiProviders().length) return "المساعد الذكي غير مفعّل بعد (مفتاح الـ API غير مضبوط).";
   const wait = (aiCooldowns.get(userId) || 0) + AI_COOLDOWN_MS - Date.now();
   if (wait > 0) return `انتظر ${Math.ceil(wait / 1000)} ثوانٍ قبل سؤالك التالي.`;
   if (aiRunning >= AI_MAX_PARALLEL) return "المساعد مشغول بطلبات كثيرة الآن، جرّب بعد لحظات.";
@@ -3142,7 +3188,7 @@ async function handleAiInteraction(interaction) {
     const lines = [
       `**الحالة:** ${getSetting(gid, "ai_enabled") === "0" ? "متوقف ⛔" : "يعمل ✅"}`,
       `**قناة المحادثة:** ${getSetting(gid, "ai_channel") ? `<#${getSetting(gid, "ai_channel")}>` : "غير محددة (يرد عند المنشن و`/ask`)"}`,
-      `**مفتاح الـ API:** ${process.env.GEMINI_API_KEY ? "مضبوط ✅" : "غير مضبوط ❌"}`
+      `**المزوّدات:** ${aiProviders().map(p => p.name).join(" ← ") || "لا يوجد مفتاح مضبوط ❌"}`
     ];
     await interaction.reply({ embeds: [successEmbed("إعدادات المساعد الذكي", lines.join("\n"))], ephemeral: true });
     return true;
