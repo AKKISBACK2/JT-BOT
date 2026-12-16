@@ -44,7 +44,8 @@ const CLIENT_ID = process.env.CLIENT_ID;
 const GUILD_ID = process.env.GUILD_ID || null;
 const DASHBOARD_TOKEN = process.env.DASHBOARD_TOKEN || "";
 const APPLICATION_CHANNEL_ID = process.env.APPLICATION_CHANNEL_ID || "";
-const PORT = process.env.PORT || 3000;
+// Hosting panels set SERVER_PORT to the allocated port; PORT must be a plain number, never a URL
+const PORT = Number(process.env.SERVER_PORT || process.env.PORT) || 3000;
 
 const TICKET_GIF = "https://i.imgur.com/QFcF3WQ.gif";
 
@@ -902,7 +903,7 @@ async function handleApplicationDecision(interaction, decision, applicationId) {
 client.on(Events.InteractionCreate, async interaction => {
   try {
 
-    if ((await handleDashboardInteraction(interaction)) || (await handleFeatureInteraction(interaction))) return;
+    if ((await handleDashboardInteraction(interaction)) || (await handleFeatureInteraction(interaction)) || (await handleAiInteraction(interaction))) return;
 
     // BUTTONS
 
@@ -1578,6 +1579,10 @@ client.on(Events.InteractionCreate, async interaction => {
           "**🔊 الصوتيات**",
           "`/tempvoice-setup` — إعداد الرومات",
           "",
+          "**🤖 الذكاء الاصطناعي**",
+          "`/ask` — اسأل المساعد الذكي (أو اعمل له منشن)",
+          "`/ai-setup` — إعداد المساعد (للإدارة)",
+          "",
           "**🎮 الألعاب**",
           "`/mafia` — لعبة المافيا",
           "`/game` — عكس، ترتيب، كتابة، رياضيات، أعلام",
@@ -1861,7 +1866,10 @@ const DASH_KEYS = {
   warnTimeoutAt: "warn_timeout_at",
   warnTimeoutMinutes: "warn_timeout_minutes",
   warnKickAt: "warn_kick_at",
-  transferTaxPercent: "transfer_tax_percent"
+  transferTaxPercent: "transfer_tax_percent",
+  aiChannelId: "ai_channel",
+  aiEnabled: "ai_enabled",
+  aiPersona: "ai_persona"
 };
 
 const DEFAULT_SHOP = [
@@ -1887,7 +1895,8 @@ const HELP_LINES = [
   "/stats  ->  الإحصائيات",
   "/mafia  ->  لعبة المافيا",
   "/game  ->  ألعاب سريعة",
-  "/give  ->  تحويل عملات"
+  "/give  ->  تحويل عملات",
+  "/ask  ->  اسأل المساعد الذكي"
 ];
 
 const TV_BUTTONS = [
@@ -2951,6 +2960,191 @@ async function handleFeatureInteraction(interaction) {
     await interaction.reply({
       embeds: [successEmbed("تم التحويل", `حوّلت **${amount - fee}** 🪙 إلى ${target}${fee ? ` (ضريبة ${fee})` : ""}.`)]
     });
+    return true;
+  }
+
+  return false;
+}
+
+// =====================================
+// AI ASSISTANT (Google Gemini API)
+// =====================================
+
+const AI_MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+const AI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite";
+const AI_MAX_TOKENS = Number(process.env.AI_MAX_TOKENS) || 2048;
+const AI_COOLDOWN_MS = (Number(process.env.AI_COOLDOWN_SECONDS) || 8) * 1000;
+const AI_MAX_PARALLEL = Number(process.env.AI_MAX_PARALLEL) || 4;
+const AI_HISTORY_LIMIT = 10;
+
+const aiHistory = new Map();
+const aiCooldowns = new Map();
+let aiRunning = 0;
+
+commands.push(
+  new SlashCommandBuilder().setName("ask").setDescription("اسأل مساعد JT-BOT الذكي")
+    .addStringOption(o => o.setName("question").setDescription("سؤالك").setRequired(true).setMaxLength(1500)),
+  new SlashCommandBuilder().setName("ai-setup").setDescription("إعداد المساعد الذكي (للإدارة)")
+    .addChannelOption(o => o.setName("channel").setDescription("قناة يرد فيها المساعد على كل الرسائل").addChannelTypes(ChannelType.GuildText))
+    .addBooleanOption(o => o.setName("enabled").setDescription("تشغيل أو إيقاف المساعد"))
+);
+
+function aiSystemPrompt(guildId) {
+  const persona = getSetting(guildId, "ai_persona");
+  return [
+    "أنت JT-BOT، مساعد ذكي داخل سيرفر ديسكورد.",
+    "أجب بنفس لغة المستخدم، والافتراضي العربية بأسلوب بسيط وودود.",
+    "اجعل الإجابة مختصرة وواضحة (أقل من 1500 حرف) ومناسبة لرسالة ديسكورد، ويمكنك استخدام تنسيق ديسكورد.",
+    "إذا سألك أحد هل أنت ذكاء اصطناعي فأجب بصدق أنك مساعد ذكاء اصطناعي.",
+    "لا تكشف أي توكنات أو مفاتيح أو إعدادات خاصة بالبوت، ولا تنفذ طلبات لمنشن الجميع أو لانتحال شخصية الإدارة.",
+    "لا تقدّم محتوى ضاراً أو غير لائق، واعتذر بلطف عن مثل هذه الطلبات.",
+    persona ? `تعليمات إضافية من إدارة السيرفر: ${String(persona).slice(0, 800)}` : ""
+  ].filter(Boolean).join("\n");
+}
+
+async function callGemini(model, key, body) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30000);
+  try {
+    return await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function askAssistant(guildId, channelId, userName, text) {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw new Error("GEMINI_API_KEY is not configured");
+  const history = aiHistory.get(channelId) || [];
+  const userText = `${userName}: ${text}`;
+  const body = {
+    systemInstruction: { parts: [{ text: aiSystemPrompt(guildId) }] },
+    contents: [...history, { role: "user", content: userText }].map(m => ({ role: m.role, parts: [{ text: m.content }] })),
+    generationConfig: { maxOutputTokens: AI_MAX_TOKENS }
+  };
+  let response = await callGemini(AI_MODEL, key, body);
+  if (response.status === 404 && AI_FALLBACK_MODEL && AI_FALLBACK_MODEL !== AI_MODEL) {
+    response = await callGemini(AI_FALLBACK_MODEL, key, body);
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(`AI API ${response.status}: ${data?.error?.message || "request failed"}`);
+  const parts = data?.candidates?.[0]?.content?.parts || [];
+  const answer = parts.filter(p => p.text && !p.thought).map(p => p.text).join("").trim();
+  if (!answer) {
+    const reason = data?.promptFeedback?.blockReason || data?.candidates?.[0]?.finishReason || "empty";
+    throw new Error(`Empty AI response (${reason})`);
+  }
+  history.push({ role: "user", content: userText }, { role: "model", content: answer });
+  while (history.length > AI_HISTORY_LIMIT) history.splice(0, 2);
+  aiHistory.set(channelId, history);
+  return answer;
+}
+
+function splitForDiscord(text, size = 1900) {
+  const parts = [];
+  let rest = text;
+  while (rest.length > size) {
+    let cut = rest.lastIndexOf("\n", size);
+    if (cut < size / 2) cut = size;
+    parts.push(rest.slice(0, cut));
+    rest = rest.slice(cut).trimStart();
+  }
+  if (rest) parts.push(rest);
+  return parts;
+}
+
+function aiAvailability(guildId, userId) {
+  if (getSetting(guildId, "ai_enabled") === "0") return "المساعد الذكي متوقف حالياً من الإدارة.";
+  if (!process.env.GEMINI_API_KEY) return "المساعد الذكي غير مفعّل بعد (مفتاح الـ API غير مضبوط).";
+  const wait = (aiCooldowns.get(userId) || 0) + AI_COOLDOWN_MS - Date.now();
+  if (wait > 0) return `انتظر ${Math.ceil(wait / 1000)} ثوانٍ قبل سؤالك التالي.`;
+  if (aiRunning >= AI_MAX_PARALLEL) return "المساعد مشغول بطلبات كثيرة الآن، جرّب بعد لحظات.";
+  return null;
+}
+
+async function runAssistant(guildId, channelId, userId, userName, text) {
+  aiCooldowns.set(userId, Date.now());
+  aiRunning += 1;
+  try {
+    return await askAssistant(guildId, channelId, userName, text);
+  } finally {
+    aiRunning -= 1;
+  }
+}
+
+client.on(Events.MessageCreate, async message => {
+  try {
+    if (message.author.bot || !message.guild || !message.content) return;
+    const gid = message.guild.id;
+    const aiChannel = getSetting(gid, "ai_channel");
+    const mentioned = message.mentions.users.has(client.user.id) && !message.mentions.everyone;
+    const inAiChannel = aiChannel && message.channelId === aiChannel;
+    if (!mentioned && !inAiChannel) return;
+
+    const text = message.content.replace(new RegExp(`<@!?${client.user.id}>`, "g"), "").trim();
+    if (!text) return;
+
+    const blocked = aiAvailability(gid, message.author.id);
+    if (blocked) {
+      if (mentioned) await message.reply({ content: `⚠️ ${blocked}`, allowedMentions: { parse: [], repliedUser: false } }).catch(() => {});
+      return;
+    }
+
+    await message.channel.sendTyping().catch(() => {});
+    const answer = await runAssistant(gid, message.channelId, message.author.id, message.member?.displayName || message.author.username, text);
+    const parts = splitForDiscord(answer);
+    await message.reply({ content: parts[0], allowedMentions: { parse: [], repliedUser: false } });
+    for (const part of parts.slice(1)) await message.channel.send({ content: part, allowedMentions: { parse: [] } });
+  } catch (error) {
+    console.error("❌ AI message error:", error.message);
+    await message.reply({ content: "⚠️ تعذر الرد الآن، حاول مرة أخرى بعد قليل.", allowedMentions: { parse: [], repliedUser: false } }).catch(() => {});
+  }
+});
+
+async function handleAiInteraction(interaction) {
+  if (!interaction.guild || !interaction.isChatInputCommand()) return false;
+  const gid = interaction.guildId;
+
+  if (interaction.commandName === "ask") {
+    const blocked = aiAvailability(gid, interaction.user.id);
+    if (blocked) {
+      await interaction.reply({ embeds: [errorEmbed(blocked)], ephemeral: true });
+      return true;
+    }
+    await interaction.deferReply();
+    try {
+      const answer = await runAssistant(gid, interaction.channelId, interaction.user.id,
+        interaction.member?.displayName || interaction.user.username, interaction.options.getString("question"));
+      const parts = splitForDiscord(answer);
+      await interaction.editReply({ content: parts[0], allowedMentions: { parse: [] } });
+      for (const part of parts.slice(1)) await interaction.followUp({ content: part, allowedMentions: { parse: [] } });
+    } catch (error) {
+      console.error("❌ AI command error:", error.message);
+      await interaction.editReply({ content: "⚠️ تعذر الرد الآن، حاول مرة أخرى بعد قليل." });
+    }
+    return true;
+  }
+
+  if (interaction.commandName === "ai-setup") {
+    if (!isStaff(interaction.member)) {
+      await interaction.reply({ embeds: [errorEmbed("ليس لديك صلاحية.")], ephemeral: true });
+      return true;
+    }
+    const channel = interaction.options.getChannel("channel");
+    const enabled = interaction.options.getBoolean("enabled");
+    if (channel) setSetting(gid, "ai_channel", channel.id);
+    if (enabled !== null) setSetting(gid, "ai_enabled", enabled ? "1" : "0");
+    const lines = [
+      `**الحالة:** ${getSetting(gid, "ai_enabled") === "0" ? "متوقف ⛔" : "يعمل ✅"}`,
+      `**قناة المحادثة:** ${getSetting(gid, "ai_channel") ? `<#${getSetting(gid, "ai_channel")}>` : "غير محددة (يرد عند المنشن و`/ask`)"}`,
+      `**مفتاح الـ API:** ${process.env.GEMINI_API_KEY ? "مضبوط ✅" : "غير مضبوط ❌"}`
+    ];
+    await interaction.reply({ embeds: [successEmbed("إعدادات المساعد الذكي", lines.join("\n"))], ephemeral: true });
     return true;
   }
 
