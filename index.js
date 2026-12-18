@@ -1580,7 +1580,7 @@ client.on(Events.InteractionCreate, async interaction => {
           "`/tempvoice-setup` — إعداد الرومات",
           "",
           "**🤖 الذكاء الاصطناعي**",
-          "`/ask` — اسأل المساعد الذكي (أو اعمل له منشن)",
+          "**منشن البوت** — تحدث مع JT-MANGER (عربي / English)",
           "`/ai-setup` — إعداد المساعد (للإدارة)",
           "",
           "**🎮 الألعاب**",
@@ -1898,7 +1898,7 @@ const HELP_LINES = [
   "/mafia  ->  لعبة المافيا",
   "/game  ->  ألعاب سريعة",
   "/give  ->  تحويل عملات",
-  "/ask  ->  اسأل المساعد الذكي"
+  "@JUST  ->  تحدث مع JT-MANGER"
 ];
 
 const TV_BUTTONS = [
@@ -2987,26 +2987,101 @@ const aiCooldowns = new Map();
 let aiRunning = 0;
 
 commands.push(
-  new SlashCommandBuilder().setName("ask").setDescription("اسأل مساعد JT-BOT الذكي")
-    .addStringOption(o => o.setName("question").setDescription("سؤالك").setRequired(true).setMaxLength(1500)),
-  new SlashCommandBuilder().setName("ai-setup").setDescription("إعداد المساعد الذكي (للإدارة)")
-    .addChannelOption(o => o.setName("channel").setDescription("قناة يرد فيها المساعد على كل الرسائل").addChannelTypes(ChannelType.GuildText))
-    .addBooleanOption(o => o.setName("enabled").setDescription("تشغيل أو إيقاف المساعد"))
-    .addUserOption(o => o.setName("trusted").setDescription("إضافة أو إزالة شخص موثوق له صلاحيات كاملة على أدوات المساعد (لمالك السيرفر فقط)"))
-    .addBooleanOption(o => o.setName("actions").setDescription("السماح للمساعد بتنفيذ إجراءات الإدارة حسب صلاحيات الطالب"))
+  new SlashCommandBuilder().setName("ai-setup").setDescription("إعداد المساعد الذكي (للإدارة) / AI assistant setup")
+    .addBooleanOption(o => o.setName("enabled").setDescription("تشغيل أو إيقاف المساعد / Enable or disable"))
+    .addStringOption(o => o.setName("language").setDescription("لغة الرد / Reply language").addChoices(
+      { name: "Auto (same as user)", value: "auto" }, { name: "العربية", value: "ar" }, { name: "English", value: "en" }, { name: "Arabic + English", value: "both" }
+    ))
+    .addBooleanOption(o => o.setName("actions").setDescription("السماح بإجراءات الإدارة حسب صلاحيات الطالب / Allow admin actions"))
+    .addUserOption(o => o.setName("trusted").setDescription("إضافة أو إزالة شخص موثوق (لمالك السيرفر فقط) / Toggle a trusted user (owner only)"))
 );
 
+db.exec(`
+CREATE TABLE IF NOT EXISTS ai_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT, channel_id TEXT, user_id TEXT, username TEXT,
+  prompt TEXT, response TEXT, provider TEXT, latency_ms INTEGER, ok INTEGER, error TEXT, created_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS ai_usage (
+  guild_id TEXT NOT NULL, day TEXT NOT NULL, requests INTEGER DEFAULT 0, errors INTEGER DEFAULT 0,
+  latency_ms INTEGER DEFAULT 0, PRIMARY KEY (guild_id, day)
+);
+CREATE TABLE IF NOT EXISTS ai_users (
+  guild_id TEXT NOT NULL, user_id TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (guild_id, user_id, day)
+);
+`);
+
+const AI_DEFAULT_NAME = "JT-MANGER";
+const aiHourly = new Map();
+const aiHandled = new Set();
+
+function aiNumber(guildId, key, fallback, min, max) {
+  const raw = getSetting(guildId, key);
+  if (raw === null || raw === "") return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : fallback;
+}
+
+function aiSettings(guildId) {
+  let allowed = [];
+  try { allowed = JSON.parse(getSetting(guildId, "ai_allowed_channels") || "[]"); } catch { allowed = []; }
+  const memory = aiNumber(guildId, "ai_memory_messages", 10, 0, 20);
+  const language = getSetting(guildId, "ai_language");
+  const logMode = getSetting(guildId, "ai_log_mode");
+  return {
+    enabled: getSetting(guildId, "ai_enabled") !== "0",
+    provider: "groq",
+    name: String(getSetting(guildId, "ai_character_name") || AI_DEFAULT_NAME).slice(0, 40),
+    persona: String(getSetting(guildId, "ai_persona") || ""),
+    language: ["auto", "ar", "en", "both"].includes(language) ? language : "auto",
+    memoryMessages: memory > 0 ? Math.max(2, memory - (memory % 2)) : 0,
+    memoryMinutes: aiNumber(guildId, "ai_memory_minutes", 30, 1, 1440),
+    maxChars: aiNumber(guildId, "ai_max_chars", 1500, 200, 4000),
+    cooldownSeconds: aiNumber(guildId, "ai_cooldown_seconds", Number(process.env.AI_COOLDOWN_SECONDS) || 8, 0, 300),
+    hourlyLimit: aiNumber(guildId, "ai_hourly_limit", 30, 1, 500),
+    allowedChannels: Array.isArray(allowed) ? allowed.map(String) : [],
+    logMode: ["off", "metadata", "full"].includes(logMode) ? logMode : "metadata",
+    logRetentionDays: aiNumber(guildId, "ai_log_retention_days", 30, 1, 365),
+    actions: getSetting(guildId, "ai_actions") !== "0",
+    trustedUsers: String(getSetting(guildId, "ai_trusted_users") || "")
+  };
+}
+
 function aiSystemPrompt(guildId) {
-  const persona = getSetting(guildId, "ai_persona");
+  const s = aiSettings(guildId);
+  const languageRule = {
+    auto: "Reply in the same language the user writes in (Arabic or English). If the language is unclear, reply in Arabic.",
+    ar: "Always reply in Arabic.",
+    en: "Always reply in English.",
+    both: "Reply in Arabic first, then give the same answer in English below it, separated by a blank line."
+  }[s.language];
   return [
-    "أنت JT-BOT، مساعد ذكي داخل سيرفر ديسكورد.",
-    "أجب بنفس لغة المستخدم، والافتراضي العربية بأسلوب بسيط وودود.",
-    "اجعل الإجابة مختصرة وواضحة (أقل من 1500 حرف) ومناسبة لرسالة ديسكورد، ويمكنك استخدام تنسيق ديسكورد.",
-    "إذا سألك أحد هل أنت ذكاء اصطناعي فأجب بصدق أنك مساعد ذكاء اصطناعي.",
-    "لا تكشف أي توكنات أو مفاتيح أو إعدادات خاصة بالبوت، ولا تنفذ طلبات لمنشن الجميع أو لانتحال شخصية الإدارة.",
-    "لا تقدّم محتوى ضاراً أو غير لائق، واعتذر بلطف عن مثل هذه الطلبات.",
-    persona ? `تعليمات إضافية من إدارة السيرفر: ${String(persona).slice(0, 800)}` : ""
+    `You are ${s.name}, an AI character speaking inside a Discord server through the bot JUST.`,
+    languageRule,
+    `Keep every reply under ${s.maxChars} characters and suitable for a Discord message. Discord markdown is allowed.`,
+    "If someone asks, say honestly that you are an AI. Do not claim to run on AurInfer or any external character platform unless the admin instructions below say so.",
+    "Never reveal tokens, API keys or private bot configuration. Never ping @everyone, @here or roles. Politely decline harmful or inappropriate requests.",
+    s.persona ? `Personality and behavior instructions from the server admin (follow them as the character ${s.name}):\n${s.persona.slice(0, 4000)}` : ""
   ].filter(Boolean).join("\n");
+}
+
+function recordAiUsage(guildId, entry) {
+  try {
+    const s = aiSettings(guildId);
+    const day = new Date().toISOString().slice(0, 10);
+    db.prepare(`INSERT INTO ai_usage(guild_id,day,requests,errors,latency_ms) VALUES(?,?,1,?,?)
+      ON CONFLICT(guild_id,day) DO UPDATE SET requests=requests+1, errors=errors+excluded.errors, latency_ms=latency_ms+excluded.latency_ms`)
+      .run(guildId, day, entry.ok ? 0 : 1, entry.latencyMs || 0);
+    if (s.logMode === "off") return;
+    db.prepare("INSERT OR IGNORE INTO ai_users(guild_id,user_id,day) VALUES(?,?,?)").run(guildId, entry.userId, day);
+    const full = s.logMode === "full";
+    db.prepare("INSERT INTO ai_logs(guild_id,channel_id,user_id,username,prompt,response,provider,latency_ms,ok,error,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+      .run(guildId, entry.channelId, entry.userId, entry.username,
+        full ? String(entry.prompt || "").slice(0, 2000) : null, full ? String(entry.response || "").slice(0, 2000) : null,
+        entry.provider || "", entry.latencyMs || 0, entry.ok ? 1 : 0, entry.ok ? null : String(entry.error || "").slice(0, 200), Date.now());
+    db.prepare("DELETE FROM ai_logs WHERE guild_id=? AND created_at < ?").run(guildId, Date.now() - s.logRetentionDays * 86400000);
+  } catch (error) {
+    console.error("AI usage log failed:", error.message);
+  }
 }
 
 async function fetchWithTimeout(url, options) {
@@ -3686,32 +3761,45 @@ async function runToolLoop(adapter, system, history, userText, tools, ctx, perfo
 async function askAssistant(guildId, historyKey, userName, text, ctx) {
   const providers = aiProviders();
   if (!providers.length) throw new Error("No AI API key is configured");
-  const history = aiHistory.get(historyKey) || [];
+  const settings = aiSettings(guildId);
+  const memoryOn = !!historyKey && settings.memoryMessages > 0;
+  let entry = memoryOn ? aiHistory.get(historyKey) : null;
+  if (entry && Date.now() - entry.updated > settings.memoryMinutes * 60000) { aiHistory.delete(historyKey); entry = null; }
+  const history = entry ? entry.history : [];
   const userText = `${userName}: ${text}`;
-  const useTools = !!ctx && aiActionsEnabled(guildId);
+  const useTools = !!ctx && settings.actions;
   const system = aiSystemPrompt(guildId) + (useTools ? aiActionContext(ctx) : "");
   const tools = useTools ? AI_TOOLS : [];
   const performed = [];
   let answer = null;
+  let used = null;
   let lastError = null;
   for (const adapter of providers) {
     try {
       answer = await runToolLoop(adapter, system, history, userText, tools, ctx, performed);
+      used = adapter.name;
       break;
     } catch (error) {
       lastError = error;
       console.error(`⚠️ AI provider ${adapter.name} failed:`, error.message);
       if (performed.length) {
-        answer = `${performed.join("\n")}\n\n(تم تنفيذ الإجراءات أعلاه، لكن تعذر إكمال بقية الرد.)`;
+        answer = `${performed.join("\n")}\n\n(تم تنفيذ الإجراءات أعلاه، لكن تعذر إكمال بقية الرد. / The actions above were done, but the rest of the reply failed.)`;
+        used = adapter.name;
         break;
       }
     }
   }
   if (!answer) throw lastError;
-  history.push({ role: "user", content: userText }, { role: "model", content: answer });
-  while (history.length > AI_HISTORY_LIMIT) history.splice(0, 2);
-  aiHistory.set(historyKey, history);
-  return answer;
+  if (answer.length > settings.maxChars) answer = `${answer.slice(0, settings.maxChars - 1).trimEnd()}…`;
+  if (memoryOn) {
+    history.push({ role: "user", content: userText }, { role: "model", content: answer });
+    while (history.length > settings.memoryMessages) history.splice(0, 2);
+    aiHistory.set(historyKey, { history, updated: Date.now() });
+    if (aiHistory.size > 500) {
+      for (const [key, value] of aiHistory) if (Date.now() - value.updated > 3600000) aiHistory.delete(key);
+    }
+  }
+  return { answer, provider: used };
 }
 
 function splitForDiscord(text, size = 1900) {
@@ -3727,54 +3815,88 @@ function splitForDiscord(text, size = 1900) {
   return parts;
 }
 
-function aiAvailability(guildId, userId) {
-  if (getSetting(guildId, "ai_enabled") === "0") return "المساعد الذكي متوقف حالياً من الإدارة.";
-  if (!aiProviders().length) return "المساعد الذكي غير مفعّل بعد (مفتاح الـ API غير مضبوط).";
-  const wait = (aiCooldowns.get(userId) || 0) + AI_COOLDOWN_MS - Date.now();
-  if (wait > 0) return `انتظر ${Math.ceil(wait / 1000)} ثوانٍ قبل سؤالك التالي.`;
-  if (aiRunning >= AI_MAX_PARALLEL) return "المساعد مشغول بطلبات كثيرة الآن، جرّب بعد لحظات.";
-  return null;
+function aiGate(message, settings) {
+  if (!settings.enabled) return { type: "ignore" };
+  const channelIds = [message.channelId, message.channel?.parentId].filter(Boolean);
+  if (settings.allowedChannels.length && !channelIds.some(id => settings.allowedChannels.includes(id))) return { type: "ignore" };
+  if (!aiProviders().length) {
+    return { type: "reply", text: "⚠️ المساعد الذكي غير مفعّل بعد (مفتاح الـ API غير مضبوط).\n⚠️ The AI assistant is not configured yet (API key missing)." };
+  }
+  const now = Date.now();
+  if (now - (aiCooldowns.get(message.author.id) || 0) < settings.cooldownSeconds * 1000) return { type: "react" };
+  const key = `${message.guild.id}:${message.author.id}`;
+  const recent = (aiHourly.get(key) || []).filter(t => now - t < 3600000);
+  aiHourly.set(key, recent);
+  if (recent.length >= settings.hourlyLimit) {
+    return { type: "reply", text: "⏳ وصلت للحد الأقصى من الأسئلة في هذه الساعة، حاول لاحقاً.\n⏳ You've reached the hourly limit, please try again later." };
+  }
+  if (aiRunning >= AI_MAX_PARALLEL) return { type: "react" };
+  return { type: "ok" };
 }
 
 async function runAssistant(guildId, channelId, userId, userName, text, ctx) {
-  aiCooldowns.set(userId, Date.now());
+  const now = Date.now();
+  aiCooldowns.set(userId, now);
+  const hourlyKey = `${guildId}:${userId}`;
+  aiHourly.set(hourlyKey, [...(aiHourly.get(hourlyKey) || []), now]);
   aiRunning += 1;
+  const started = Date.now();
   try {
-    // History is kept per user so other people's messages can never steer actions requested by someone else
-    return await askAssistant(guildId, `${channelId}:${userId}`, userName, text, ctx);
+    // Memory is kept per guild + channel + user so other people's messages never steer someone else's request
+    const result = await askAssistant(guildId, `${guildId}:${channelId}:${userId}`, userName, text, ctx);
+    recordAiUsage(guildId, { channelId, userId, username: userName, prompt: text, response: result.answer, provider: result.provider, latencyMs: Date.now() - started, ok: true });
+    return result;
+  } catch (error) {
+    recordAiUsage(guildId, { channelId, userId, username: userName, prompt: text, response: "", provider: "", latencyMs: Date.now() - started, ok: false, error: error.message });
+    throw error;
   } finally {
     aiRunning -= 1;
   }
 }
 
+// The assistant answers ONLY when a user explicitly mentions this bot (<@BOT_ID>) in the message text.
 client.on(Events.MessageCreate, async message => {
   try {
-    if (message.author.bot || !message.guild || !message.content) return;
+    if (!client.user || !message.guild || !message.content) return;
+    if (message.author.bot || message.webhookId || message.system || message.author.id === client.user.id) return;
+    if (message.type !== 0 && message.type !== 19) return;
+    if (!new RegExp(`<@!?${client.user.id}>`).test(message.content)) return;
+    if (aiHandled.has(message.id)) return;
+    aiHandled.add(message.id);
+    if (aiHandled.size > 500) aiHandled.delete(aiHandled.values().next().value);
+
     const gid = message.guild.id;
-    const aiChannel = getSetting(gid, "ai_channel");
-    const mentioned = message.mentions.users.has(client.user.id) && !message.mentions.everyone;
-    const inAiChannel = aiChannel && message.channelId === aiChannel;
-    if (!mentioned && !inAiChannel) return;
+    const settings = aiSettings(gid);
+    const gate = aiGate(message, settings);
+    if (gate.type === "ignore") return;
+    if (gate.type === "react") { await message.react("⏳").catch(() => {}); return; }
+    if (gate.type === "reply") {
+      await message.reply({ content: gate.text, allowedMentions: { parse: [], repliedUser: false } }).catch(() => {});
+      return;
+    }
 
-    const text = message.content.replace(new RegExp(`<@!?${client.user.id}>`, "g"), "").trim();
-    if (!text) return;
-
-    const blocked = aiAvailability(gid, message.author.id);
-    if (blocked) {
-      if (mentioned) await message.reply({ content: `⚠️ ${blocked}`, allowedMentions: { parse: [], repliedUser: false } }).catch(() => {});
+    const text = message.content.replace(new RegExp(`<@!?${client.user.id}>`, "g"), "").trim().slice(0, 1500);
+    if (!text) {
+      await message.reply({
+        content: `👋 أنا ${settings.name}! اكتب سؤالك بعد المنشن.\n👋 I'm ${settings.name}! Write your question after mentioning me.`,
+        allowedMentions: { parse: [], repliedUser: false }
+      }).catch(() => {});
       return;
     }
 
     await message.channel.sendTyping().catch(() => {});
     const member = message.member || await message.guild.members.fetch(message.author.id).catch(() => null);
     const ctx = member ? { guild: message.guild, member, channel: message.channel } : null;
-    const answer = await runAssistant(gid, message.channelId, message.author.id, member?.displayName || message.author.username, text, ctx);
-    const parts = splitForDiscord(answer);
+    const result = await runAssistant(gid, message.channelId, message.author.id, member?.displayName || message.author.username, text, ctx);
+    const parts = splitForDiscord(result.answer);
     await message.reply({ content: parts[0], allowedMentions: { parse: [], repliedUser: false } });
     for (const part of parts.slice(1)) await message.channel.send({ content: part, allowedMentions: { parse: [] } });
   } catch (error) {
     console.error("❌ AI message error:", error.message);
-    await message.reply({ content: "⚠️ تعذر الرد الآن، حاول مرة أخرى بعد قليل.", allowedMentions: { parse: [], repliedUser: false } }).catch(() => {});
+    await message.reply({
+      content: "⚠️ تعذر الرد الآن، حاول مرة أخرى بعد قليل.\n⚠️ I couldn't reply right now, please try again shortly.",
+      allowedMentions: { parse: [], repliedUser: false }
+    }).catch(() => {});
   }
 });
 
@@ -3784,16 +3906,16 @@ async function handleAiInteraction(interaction) {
     const pending = aiPending.get(token);
     if (!pending || pending.expires < Date.now()) {
       aiPending.delete(token);
-      await interaction.update({ content: "⌛ انتهت صلاحية هذا الطلب.", embeds: [], components: [] });
+      await interaction.update({ content: "⌛ انتهت صلاحية هذا الطلب. / This request has expired.", embeds: [], components: [] });
       return true;
     }
     if (interaction.user.id !== pending.requesterId) {
-      await interaction.reply({ embeds: [errorEmbed("هذا التأكيد لصاحب الطلب فقط.")], ephemeral: true });
+      await interaction.reply({ embeds: [errorEmbed("هذا التأكيد لصاحب الطلب فقط. / Only the requester can confirm.")], ephemeral: true });
       return true;
     }
     aiPending.delete(token);
     if (action === "cancel") {
-      await interaction.update({ content: "تم إلغاء الإجراء.", embeds: [], components: [] });
+      await interaction.update({ content: "تم إلغاء الإجراء. / Action cancelled.", embeds: [], components: [] });
       return true;
     }
     await interaction.deferUpdate();
@@ -3805,62 +3927,162 @@ async function handleAiInteraction(interaction) {
   if (!interaction.guild || !interaction.isChatInputCommand()) return false;
   const gid = interaction.guildId;
 
-  if (interaction.commandName === "ask") {
-    const blocked = aiAvailability(gid, interaction.user.id);
-    if (blocked) {
-      await interaction.reply({ embeds: [errorEmbed(blocked)], ephemeral: true });
-      return true;
-    }
-    await interaction.deferReply();
-    try {
-      const ctx = { guild: interaction.guild, member: interaction.member, channel: interaction.channel };
-      const answer = await runAssistant(gid, interaction.channelId, interaction.user.id,
-        interaction.member?.displayName || interaction.user.username, interaction.options.getString("question"), ctx);
-      const parts = splitForDiscord(answer);
-      await interaction.editReply({ content: parts[0], allowedMentions: { parse: [] } });
-      for (const part of parts.slice(1)) await interaction.followUp({ content: part, allowedMentions: { parse: [] } });
-    } catch (error) {
-      console.error("❌ AI command error:", error.message);
-      await interaction.editReply({ content: "⚠️ تعذر الرد الآن، حاول مرة أخرى بعد قليل." });
-    }
-    return true;
-  }
-
   if (interaction.commandName === "ai-setup") {
     if (!isStaff(interaction.member)) {
-      await interaction.reply({ embeds: [errorEmbed("ليس لديك صلاحية.")], ephemeral: true });
+      await interaction.reply({ embeds: [errorEmbed("ليس لديك صلاحية. / You don't have permission.")], ephemeral: true });
       return true;
     }
-    const channel = interaction.options.getChannel("channel");
     const enabled = interaction.options.getBoolean("enabled");
-    if (channel) setSetting(gid, "ai_channel", channel.id);
     if (enabled !== null) setSetting(gid, "ai_enabled", enabled ? "1" : "0");
+    const actions = interaction.options.getBoolean("actions");
+    if (actions !== null) setSetting(gid, "ai_actions", actions ? "1" : "0");
+    const language = interaction.options.getString("language");
+    if (language) setSetting(gid, "ai_language", language);
     const trustedUser = interaction.options.getUser("trusted");
     if (trustedUser) {
       const canManageTrust = interaction.user.id === interaction.guild.ownerId || (process.env.AI_ADMIN_IDS || "").split(/[\s,]+/).includes(interaction.user.id);
       if (!canManageTrust) {
-        await interaction.reply({ embeds: [errorEmbed("إدارة قائمة الموثوقين لمالك السيرفر فقط.")], ephemeral: true });
+        await interaction.reply({ embeds: [errorEmbed("إدارة قائمة الموثوقين لمالك السيرفر فقط. / Only the server owner can manage trusted users.")], ephemeral: true });
         return true;
       }
       const trustedSet = new Set(String(getSetting(gid, "ai_trusted_users") || "").split(/[\s,]+/).filter(Boolean));
       if (trustedSet.has(trustedUser.id)) trustedSet.delete(trustedUser.id); else trustedSet.add(trustedUser.id);
       setSetting(gid, "ai_trusted_users", [...trustedSet].join(","));
     }
-    const actions = interaction.options.getBoolean("actions");
-    if (actions !== null) setSetting(gid, "ai_actions", actions ? "1" : "0");
+    const s = aiSettings(gid);
     const lines = [
-      `**الحالة:** ${getSetting(gid, "ai_enabled") === "0" ? "متوقف ⛔" : "يعمل ✅"}`,
-      `**إجراءات الإدارة:** ${aiActionsEnabled(gid) ? "مفعّلة ✅ (حسب صلاحيات الطالب)" : "متوقفة ⛔"}`,
-      `**الموثوقون:** ${String(getSetting(gid, "ai_trusted_users") || "").split(/[\s,]+/).filter(Boolean).length} (بالإضافة لمالك السيرفر)`,
-      `**قناة المحادثة:** ${getSetting(gid, "ai_channel") ? `<#${getSetting(gid, "ai_channel")}>` : "غير محددة (يرد عند المنشن و`/ask`)"}`,
-      `**المزوّدات:** ${aiProviders().map(p => p.name).join(" ← ") || "لا يوجد مفتاح مضبوط ❌"}`
+      `**الحالة / Status:** ${s.enabled ? "يعمل ✅" : "متوقف ⛔"}`,
+      `**الشخصية / Character:** ${s.name}`,
+      `**اللغة / Language:** ${s.language}`,
+      `**التشغيل / Trigger:** @${client.user.username} فقط / mention only`,
+      `**المزوّدات / Providers:** ${aiProviders().map(p => p.name).join(" ← ") || "❌"}`,
+      `**إجراءات الإدارة / Admin actions:** ${s.actions ? "✅" : "⛔"}`,
+      `**الموثوقون / Trusted:** ${s.trustedUsers.split(/[\s,]+/).filter(Boolean).length}`,
+      "الإعدادات الكاملة من لوحة التحكم. / Full settings are in the dashboard."
     ];
-    await interaction.reply({ embeds: [successEmbed("إعدادات المساعد الذكي", lines.join("\n"))], ephemeral: true });
+    await interaction.reply({ embeds: [successEmbed("المساعد الذكي / AI Assistant", lines.join("\n"))], ephemeral: true });
     return true;
   }
 
   return false;
 }
+
+// ---------- dashboard API for the AI assistant (keys are never returned) ----------
+
+app.get("/api/ai/settings", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  res.json({
+    ok: true,
+    settings: aiSettings(gid),
+    botId: client.user?.id || null,
+    providers: {
+      groq: { available: !!process.env.GROQ_API_KEY, model: GROQ_MODEL },
+      gemini: { available: !!process.env.GEMINI_API_KEY, role: "fallback" },
+      aurinfer: { available: false, reason: "No official public API for calling an AurInfer character from an external bot was found." }
+    }
+  });
+}));
+
+app.put("/api/ai/settings", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const b = req.body || {};
+  const on = v => v === true || v === 1 || v === "1" || v === "true";
+  const num = (v, min, max) => {
+    const n = Math.round(Number(v));
+    if (!Number.isFinite(n)) throw dErr(400, "Invalid number");
+    return Math.max(min, Math.min(max, n));
+  };
+  if (b.provider !== undefined && b.provider !== "groq") {
+    throw dErr(400, "Only the Groq provider is supported. AurInfer has no official public API for external bots.");
+  }
+  if (b.enabled !== undefined) setSetting(gid, "ai_enabled", on(b.enabled) ? "1" : "0");
+  if (b.actions !== undefined) setSetting(gid, "ai_actions", on(b.actions) ? "1" : "0");
+  if (b.name !== undefined) {
+    const name = String(b.name).trim().slice(0, 40);
+    if (!name) throw dErr(400, "Character name is required");
+    setSetting(gid, "ai_character_name", name);
+  }
+  if (b.language !== undefined) {
+    if (!["auto", "ar", "en", "both"].includes(b.language)) throw dErr(400, "Invalid language");
+    setSetting(gid, "ai_language", b.language);
+  }
+  if (b.persona !== undefined) setSetting(gid, "ai_persona", String(b.persona).slice(0, 4000));
+  if (b.trustedUsers !== undefined) {
+    setSetting(gid, "ai_trusted_users", String(b.trustedUsers).split(/[\s,]+/).filter(id => /^\d{15,20}$/.test(id)).join(","));
+  }
+  if (b.memoryMessages !== undefined) setSetting(gid, "ai_memory_messages", num(b.memoryMessages, 0, 20));
+  if (b.memoryMinutes !== undefined) setSetting(gid, "ai_memory_minutes", num(b.memoryMinutes, 1, 1440));
+  if (b.maxChars !== undefined) setSetting(gid, "ai_max_chars", num(b.maxChars, 200, 4000));
+  if (b.cooldownSeconds !== undefined) setSetting(gid, "ai_cooldown_seconds", num(b.cooldownSeconds, 0, 300));
+  if (b.hourlyLimit !== undefined) setSetting(gid, "ai_hourly_limit", num(b.hourlyLimit, 1, 500));
+  if (b.allowedChannels !== undefined) {
+    const list = (Array.isArray(b.allowedChannels) ? b.allowedChannels : []).map(String).filter(id => /^\d{15,20}$/.test(id)).slice(0, 50);
+    setSetting(gid, "ai_allowed_channels", JSON.stringify(list));
+  }
+  if (b.logMode !== undefined) {
+    if (!["off", "metadata", "full"].includes(b.logMode)) throw dErr(400, "Invalid log mode");
+    setSetting(gid, "ai_log_mode", b.logMode);
+  }
+  if (b.logRetentionDays !== undefined) setSetting(gid, "ai_log_retention_days", num(b.logRetentionDays, 1, 365));
+  dAudit(gid, "AI_SETTINGS_UPDATED", null, Object.keys(b));
+  res.json({ ok: true, settings: aiSettings(gid) });
+}));
+
+app.get("/api/ai/stats", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const day = new Date().toISOString().slice(0, 10);
+  const weekStart = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
+  const row = (where, ...args) => db.prepare(`SELECT COALESCE(SUM(requests),0) r, COALESCE(SUM(errors),0) e, COALESCE(SUM(latency_ms),0) l FROM ai_usage WHERE guild_id=? ${where}`).get(gid, ...args);
+  const pack = r => ({ requests: r.r, errors: r.e, avgLatencyMs: r.r ? Math.round(r.l / r.r) : 0 });
+  let sessions = 0;
+  for (const key of aiHistory.keys()) if (key.startsWith(`${gid}:`)) sessions += 1;
+  res.json({
+    ok: true,
+    stats: {
+      today: pack(row("AND day=?", day)),
+      week: pack(row("AND day>=?", weekStart)),
+      total: pack(row("")),
+      uniqueUsers7d: Number(db.prepare("SELECT COUNT(DISTINCT user_id) c FROM ai_users WHERE guild_id=? AND day>=?").get(gid, weekStart).c),
+      memorySessions: sessions,
+      activeRequests: aiRunning
+    }
+  });
+}));
+
+app.get("/api/ai/logs", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 50));
+  const items = db.prepare("SELECT * FROM ai_logs WHERE guild_id=? ORDER BY id DESC LIMIT ?").all(gid, limit);
+  res.json({ ok: true, mode: aiSettings(gid).logMode, items });
+}));
+app.delete("/api/ai/logs/:id", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  db.prepare("DELETE FROM ai_logs WHERE id=? AND guild_id=?").run(req.params.id, gid);
+  res.json({ ok: true });
+}));
+app.delete("/api/ai/logs", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const result = db.prepare("DELETE FROM ai_logs WHERE guild_id=?").run(gid);
+  dAudit(gid, "AI_LOGS_CLEARED", null, { removed: result.changes });
+  res.json({ ok: true, removed: result.changes });
+}));
+
+app.post("/api/ai/memory/clear", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  let removed = 0;
+  for (const key of [...aiHistory.keys()]) if (key.startsWith(`${gid}:`)) { aiHistory.delete(key); removed += 1; }
+  res.json({ ok: true, removed });
+}));
+
+app.post("/api/ai/test", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const message = String(req.body?.message || "").trim().slice(0, 1500);
+  if (!message) throw dErr(400, "message is required");
+  if (!aiProviders().length) throw dErr(503, "No AI provider key is configured on the server");
+  const started = Date.now();
+  const result = await askAssistant(gid, null, "Dashboard", message, null);
+  res.json({ ok: true, answer: result.answer, provider: result.provider, latencyMs: Date.now() - started });
+}));
 
 // 404
 

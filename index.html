@@ -216,6 +216,7 @@ const VIEWS = [
   ['coins', '\ud83e\ude99', '\u0627\u0644\u0639\u0645\u0644\u0627\u062a \u0648\u0627\u0644\u0645\u062a\u062c\u0631'],
   ['warnings', '\u26a0\ufe0f', '\u0627\u0644\u062a\u062d\u0630\u064a\u0631\u0627\u062a'],
   ['setup', '\u2699\ufe0f', '\u0627\u0644\u0625\u0639\u062f\u0627\u062f \u0648\u0627\u0644\u0645\u0633\u0627\u0639\u062f\u0629'],
+  ['ai', '🤖', 'المساعد الذكي'],
   ['custom', '\u2709\ufe0f', '\u0631\u0633\u0627\u0644\u0629 \u0645\u062e\u0635\u0635\u0629']
 ];
 
@@ -368,11 +369,6 @@ R.setup = async (el) => {
     ['logChannelId', '\u0642\u0646\u0627\u0629 \u0627\u0644\u0633\u062c\u0644\u0627\u062a', 'chan', s.logChannelId || ''],
     ['staffRoleId', '\u0631\u062a\u0628\u0629 \u0627\u0644\u0625\u062f\u0627\u0631\u0629', 'role', s.staffRoleId || ''],
     ['dailyReward', '\u0645\u0643\u0627\u0641\u0623\u0629 /daily', 'num', s.dailyReward || 100],
-    ['aiEnabled', '\u0627\u0644\u0645\u0633\u0627\u0639\u062f \u0627\u0644\u0630\u0643\u064a', 'sel', s.aiEnabled || '1', [['1', '\u064a\u0639\u0645\u0644'], ['0', '\u0645\u062a\u0648\u0642\u0641']]],
-    ['aiActions', '\u0625\u062c\u0631\u0627\u0621\u0627\u062a \u0627\u0644\u0625\u062f\u0627\u0631\u0629 \u0628\u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064a', 'sel', s.aiActions || '1', [['1', '\u0645\u0641\u0639\u0651\u0644\u0629 (\u062d\u0633\u0628 \u0635\u0644\u0627\u062d\u064a\u0627\u062a \u0627\u0644\u0637\u0627\u0644\u0628)'], ['0', '\u0645\u062a\u0648\u0642\u0641\u0629']]],
-    ['aiTrustedUsers', '\u0645\u0639\u0631\u0651\u0641\u0627\u062a \u0627\u0644\u0645\u0648\u062b\u0648\u0642\u064a\u0646 \u0644\u0644\u0645\u0633\u0627\u0639\u062f (\u0635\u0644\u0627\u062d\u064a\u0627\u062a \u0643\u0627\u0645\u0644\u0629\u060c \u0627\u0641\u0635\u0644 \u0628\u0641\u0627\u0635\u0644\u0629)', 'text', s.aiTrustedUsers || ''],
-    ['aiChannelId', '\u0642\u0646\u0627\u0629 \u0627\u0644\u0645\u062d\u0627\u062f\u062b\u0629 \u0645\u0639 \u0627\u0644\u0645\u0633\u0627\u0639\u062f', 'chan', s.aiChannelId || ''],
-    ['aiPersona', '\u062a\u0639\u0644\u064a\u0645\u0627\u062a \u0625\u0636\u0627\u0641\u064a\u0629 \u0644\u0644\u0645\u0633\u0627\u0639\u062f (\u0627\u062e\u062a\u064a\u0627\u0631\u064a)', 'area', s.aiPersona || ''],
     ['warnTimeoutAt', '\u0639\u062f\u062f \u0627\u0644\u062a\u062d\u0630\u064a\u0631\u0627\u062a \u0644\u0644\u0643\u062a\u0645 \u0627\u0644\u062a\u0644\u0642\u0627\u0626\u064a', 'num', s.warnTimeoutAt || 3],
     ['warnTimeoutMinutes', '\u0645\u062f\u0629 \u0627\u0644\u0643\u062a\u0645 (\u062f\u0642\u0627\u0626\u0642)', 'num', s.warnTimeoutMinutes || 60],
     ['warnKickAt', '\u0639\u062f\u062f \u0627\u0644\u062a\u062d\u0630\u064a\u0631\u0627\u062a \u0644\u0644\u0637\u0631\u062f \u0627\u0644\u062a\u0644\u0642\u0627\u0626\u064a', 'num', s.warnKickAt || 5],
@@ -395,6 +391,89 @@ R.custom = async (el) => {
     ['notes', '\u0645\u0644\u0627\u062d\u0638\u0627\u062a', 'area', '']
   ].concat(MENTION), '\u0625\u0631\u0633\u0627\u0644', 'custom') + '</div>';
   onSubmit('fC', (o) => act(() => api('/send/embed', 'POST', o), '\u062a\u0645 \u0627\u0644\u0625\u0631\u0633\u0627\u0644'));
+};
+
+
+R.ai = async (el) => {
+  const [sd, st, lg] = await Promise.all([api('/ai/settings'), api('/ai/stats'), api('/ai/logs?limit=50')]);
+  const s = sd.settings;
+  const prov = sd.providers;
+  const stats = st.stats;
+  const chans = (S.info ? S.info.channels : []).filter((c) => c.type === 0 || c.type === 5);
+  const opt = (v, label, cur) => '<option value="' + v + '"' + (String(cur) === String(v) ? ' selected' : '') + '>' + label + '</option>';
+  const card = (n, l) => '<div class="stat"><b>' + n + '</b><span>' + l + '</span></div>';
+  const num = (id, label, v, min, max) => '<label>' + label + '<input id="' + id + '" type="number" min="' + min + '" max="' + max + '" value="' + esc(v) + '"></label>';
+  el.innerHTML =
+    '<div class="grid">' + card(stats.today.requests, 'طلبات اليوم') + card(stats.week.requests, 'طلبات آخر 7 أيام') + card(stats.total.requests, 'إجمالي الطلبات') +
+      card(stats.week.errors, 'أخطاء (7 أيام)') + card(stats.week.avgLatencyMs + ' ms', 'متوسط زمن الرد') + card(stats.uniqueUsers7d, 'مستخدمون فريدون (7 أيام)') + card(stats.memorySessions, 'جلسات الذاكرة') + '</div>' +
+    '<div class="card" style="margin-top:16px"><h3>الإعدادات العامة</h3><div class="row">' +
+      '<label>تشغيل المساعد<select id="ai_enabled">' + opt('1', 'مفعّل', s.enabled ? '1' : '0') + opt('0', 'متوقف', s.enabled ? '1' : '0') + '</select></label>' +
+      '<label>مزوّد الذكاء الاصطناعي<select id="ai_provider">' + opt('groq', 'Groq' + (prov.groq.available ? ' (' + esc(prov.groq.model) + ')' : ' — المفتاح غير مضبوط'), 'groq') +
+        '<option value="aurinfer" disabled>AurInfer — غير متاح (لا يوجد API رسمي)</option></select></label>' +
+      '<label>اسم الشخصية<input id="ai_name" maxlength="40" value="' + esc(s.name) + '"></label>' +
+      '<label>طريقة التشغيل<select id="ai_trigger" disabled><option>منشن البوت JUST فقط</option></select></label>' +
+      '<label>لغة الرد<select id="ai_language">' + opt('auto', 'تلقائي (نفس لغة السائل)', s.language) + opt('ar', 'العربية', s.language) + opt('en', 'English', s.language) + opt('both', 'عربي + English', s.language) + '</select></label>' +
+      '<label>إجراءات الإدارة بالذكاء الاصطناعي<select id="ai_actions">' + opt('1', 'مفعّلة (حسب صلاحيات الطالب)', s.actions ? '1' : '0') + opt('0', 'متوقفة', s.actions ? '1' : '0') + '</select></label>' +
+      '<label>معرّفات الموثوقين (صلاحيات كاملة على أدوات المساعد، افصل بفاصلة)<input id="ai_trusted" value="' + esc(s.trustedUsers) + '"></label>' +
+    '</div>' +
+    '<p class="mut">' + (prov.gemini.available ? 'Gemini مفعّل كمزوّد احتياطي تلقائي عند فشل Groq. ' : '') +
+      'ملاحظة: لم أجد API رسمي من AurInfer لاستدعاء الشخصية من بوت خارجي، لذلك الشخصية تعمل عبر Groq بتعليمات الشخصية أدناه (ولا تُعدّ الشخصية الأصلية من AurInfer).</p></div>' +
+    '<div class="card"><h3>شخصية ' + esc(s.name) + '</h3><label>تعليمات الشخصية (الصق هنا قسم Personality من AurInfer: النبرة، الاهتمامات، الأهداف، القصة)' +
+      '<textarea id="ai_persona" style="min-height:180px" maxlength="4000">' + esc(s.persona) + '</textarea></label></div>' +
+    '<div class="card"><h3>الذاكرة والحدود</h3><div class="row">' +
+      num('ai_mem_n', 'عدد رسائل الذاكرة (0 = بدون ذاكرة)', s.memoryMessages, 0, 20) + num('ai_mem_m', 'مدة الذاكرة بالدقائق', s.memoryMinutes, 1, 1440) +
+      num('ai_max', 'أقصى طول للرد (حرف)', s.maxChars, 200, 4000) + num('ai_cd', 'مهلة كل مستخدم (ثوانٍ)', s.cooldownSeconds, 0, 300) + num('ai_hr', 'حد الأسئلة بالساعة لكل مستخدم', s.hourlyLimit, 1, 500) +
+    '</div><div class="actions"><button class="btn ghost sm" id="ai_clear_mem">مسح الذاكرة الحالية</button></div></div>' +
+    '<div class="card"><h3>القنوات المسموحة</h3><p class="mut">لا تحدد شيئاً = يرد في كل القنوات (عند المنشن فقط).</p>' +
+      '<div style="max-height:220px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px">' +
+      (chans.length ? chans.map((c) => '<label style="margin:0"><input type="checkbox" data-ch="' + c.id + '" style="width:auto;margin-inline-end:6px"' + (s.allowedChannels.includes(c.id) ? ' checked' : '') + '>#' + esc(c.name) + '</label>').join('') : '<span class="mut">تعذر تحميل القنوات.</span>') + '</div></div>' +
+    '<div class="card"><h3>الخصوصية والسجلات</h3><div class="row">' +
+      '<label>وضع السجلات<select id="ai_logmode">' + opt('off', 'بدون سجلات (عدّاد الاستخدام فقط)', s.logMode) + opt('metadata', 'بيانات وصفية فقط (بدون نص الرسائل)', s.logMode) + opt('full', 'كامل (نص السؤال والرد)', s.logMode) + '</select></label>' +
+      num('ai_ret', 'مدة الاحتفاظ بالسجلات (أيام)', s.logRetentionDays, 1, 365) +
+    '</div><div class="actions"><button class="btn bad sm" id="ai_clear_logs">حذف كل السجلات</button></div><div id="ai_logs" style="margin-top:12px"></div></div>' +
+    '<div class="card"><h3>تجربة الرد</h3><label>رسالة تجريبية<textarea id="ai_test_in" placeholder="Hello! / مرحباً، ما هي قوانين السيرفر؟"></textarea></label>' +
+      '<div class="actions"><button class="btn" id="ai_test">اختبر الرد</button></div><div id="ai_test_out" class="ans" style="display:none"></div></div>' +
+    '<div class="actions"><button class="btn" id="ai_save">حفظ الإعدادات</button></div>';
+
+  const renderLogs = (d) => {
+    const box = $('#ai_logs');
+    if (!d.items.length) { box.innerHTML = '<p class="mut">لا توجد سجلات.</p>'; return; }
+    box.innerHTML = '<div class="wrap"><table><tr><th>الوقت</th><th>العضو</th><th>المزوّد</th><th>الزمن</th><th>الحالة</th><th>السؤال / الرد</th><th></th></tr>' +
+      d.items.map((x) => '<tr><td class="mut">' + new Date(x.created_at).toLocaleString('ar') + '</td><td>' + esc(x.username || '') + '<div class="mut">' + esc(x.user_id) + '</div></td><td>' + esc(x.provider || '-') + '</td><td>' + x.latency_ms + ' ms</td>' +
+        '<td><span class="tag ' + (x.ok ? 'ACCEPTED' : 'REJECTED') + '">' + (x.ok ? 'نجح' : 'فشل') + '</span>' + (x.error ? '<div class="mut">' + esc(x.error) + '</div>' : '') + '</td>' +
+        '<td>' + (x.prompt != null ? '<div class="ans">' + esc(x.prompt) + '</div><div class="ans">' + esc(x.response || '') + '</div>' : '<span class="mut">مخفي (وضع الخصوصية)</span>') + '</td>' +
+        '<td><button class="btn bad sm" data-dl="' + x.id + '">حذف</button></td></tr>').join('') + '</table></div>';
+    document.querySelectorAll('[data-dl]').forEach((b) => b.addEventListener('click', async () => {
+      if (await act(() => api('/ai/logs/' + b.dataset.dl, 'DELETE'), 'تم الحذف')) renderLogs(await api('/ai/logs?limit=50'));
+    }));
+  };
+  renderLogs(lg);
+
+  $('#ai_save').addEventListener('click', async () => {
+    const payload = {
+      enabled: $('#ai_enabled').value, provider: 'groq', name: $('#ai_name').value, language: $('#ai_language').value, actions: $('#ai_actions').value,
+      trustedUsers: $('#ai_trusted').value, persona: $('#ai_persona').value, memoryMessages: $('#ai_mem_n').value, memoryMinutes: $('#ai_mem_m').value,
+      maxChars: $('#ai_max').value, cooldownSeconds: $('#ai_cd').value, hourlyLimit: $('#ai_hr').value, logMode: $('#ai_logmode').value, logRetentionDays: $('#ai_ret').value,
+      allowedChannels: [...document.querySelectorAll('[data-ch]:checked')].map((c) => c.dataset.ch)
+    };
+    await act(() => api('/ai/settings', 'PUT', payload), 'تم حفظ إعدادات المساعد');
+  });
+  $('#ai_clear_mem').addEventListener('click', () => act(async () => { const r = await api('/ai/memory/clear', 'POST'); toast('تم مسح ' + r.removed + ' جلسة'); }));
+  $('#ai_clear_logs').addEventListener('click', async () => {
+    if (!confirm('حذف كل سجلات المحادثات؟')) return;
+    if (await act(() => api('/ai/logs', 'DELETE'), 'تم حذف السجلات')) renderLogs(await api('/ai/logs?limit=50'));
+  });
+  $('#ai_test').addEventListener('click', async () => {
+    const out = $('#ai_test_out');
+    const message = $('#ai_test_in').value.trim();
+    if (!message) return toast('اكتب رسالة للتجربة', true);
+    out.style.display = 'block';
+    out.textContent = '...';
+    try {
+      const r = await api('/ai/test', 'POST', { message });
+      out.textContent = r.answer + '\n\n— ' + r.provider + ' · ' + r.latencyMs + ' ms';
+    } catch (e) { out.textContent = 'فشل: ' + e.message; }
+  });
 };
 
 async function loadSettings() {
