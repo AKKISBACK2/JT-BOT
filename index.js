@@ -1691,6 +1691,16 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
+// Serve the dashboard website (public/index.html) from the bot itself,
+// so opening the hosting URL shows the control panel.
+const path = require("node:path");
+app.use(express.static(path.join(__dirname, "..", "public"), {
+  index: "index.html",
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache");
+  }
+}));
+
 function dashboardAuth(req, res, next) {
   if (!DASHBOARD_TOKEN) {
     return res.status(503).json({
@@ -2056,6 +2066,8 @@ app.get("/api/stats", dashboardAuth, dWrap(async (req, res) => {
       warnings: dCount("SELECT COUNT(*) c FROM warnings WHERE guild_id=?", gid),
       staff: dCount("SELECT COUNT(*) c FROM dash_staff WHERE guild_id=?", gid),
       events: dCount("SELECT COUNT(*) c FROM events WHERE guild_id=?", gid),
+      giveaways: (() => { try { return dCount("SELECT COUNT(*) c FROM giveaways WHERE guild_id=? AND status='active'", gid); } catch { return 0; } })(),
+      tickets: dCount("SELECT COUNT(*) c FROM tickets WHERE guild_id=? AND status='open'", gid),
       rating: ratingSummary(gid)
     }
   });
@@ -4418,6 +4430,77 @@ app.post("/api/ai/test", dashboardAuth, dWrap(async (req, res) => {
   const started = Date.now();
   const result = await askAssistant(gid, null, "Dashboard", message, null);
   res.json({ ok: true, answer: result.answer, provider: result.provider, latencyMs: Date.now() - started });
+}));
+
+
+// =====================================
+// GIVEAWAY DASHBOARD API
+// =====================================
+
+function giveawayApiRow(row) {
+  let winners = [];
+  try { winners = JSON.parse(row.winners || "[]"); } catch { winners = []; }
+  return { ...row, winners, entrants: giveawayEntrantCount(row.id) };
+}
+
+app.get("/api/giveaways", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const items = db.prepare(
+    "SELECT * FROM giveaways WHERE guild_id = ? ORDER BY id DESC LIMIT 50"
+  ).all(gid).map(giveawayApiRow);
+  res.json({ ok: true, success: true, items });
+}));
+
+app.post("/api/giveaways", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const guild = dGuild(gid);
+  const prize = String(req.body?.prize || "").trim().slice(0, 200);
+  if (!prize) throw dErr(400, "prize is required");
+  const durationMs = parseGiveawayDuration(req.body?.duration);
+  if (!durationMs) throw dErr(400, "duration must look like 30m, 2h, 1d or 7d (10 seconds to 30 days)");
+  const winnersCount = Math.max(1, Math.min(20, Number(req.body?.winners) || 1));
+  const description = String(req.body?.description || "").slice(0, 500);
+  const channel = req.body?.channelId
+    ? dChannel(gid, req.body.channelId)
+    : guild.channels.cache.find(c => c.isTextBased() && c.permissionsFor(guild.members.me)?.has(PermissionFlagsBits.SendMessages));
+  if (!channel) throw dErr(400, "No text channel available for the giveaway");
+  const endsAt = Date.now() + durationMs;
+  const result = db.prepare(`
+    INSERT INTO giveaways (guild_id, channel_id, prize, description, host_id, winners_count, ends_at, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(gid, channel.id, prize, description, client.user.id, winnersCount, endsAt, Date.now());
+  const row = db.prepare("SELECT * FROM giveaways WHERE id = ?").get(result.lastInsertRowid);
+  let message;
+  try {
+    message = await channel.send({ embeds: [giveawayEmbed(row)], components: [giveawayRow(row)] });
+  } catch (error) {
+    db.prepare("DELETE FROM giveaways WHERE id = ?").run(row.id);
+    throw dErr(400, "Could not send the giveaway message in that channel");
+  }
+  db.prepare("UPDATE giveaways SET message_id = ? WHERE id = ?").run(message.id, row.id);
+  scheduleGiveaway({ ...row, message_id: message.id });
+  dAudit(gid, "GIVEAWAY_STARTED", String(row.id), { prize, channelId: channel.id });
+  res.json({ ok: true, success: true, item: giveawayApiRow({ ...row, message_id: message.id }) });
+}));
+
+app.post("/api/giveaways/:id/end", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const row = db.prepare("SELECT * FROM giveaways WHERE id = ? AND guild_id = ?").get(Number(req.params.id), gid);
+  if (!row) throw dErr(404, "Giveaway not found");
+  if (row.status !== "active") throw dErr(400, "Giveaway already ended");
+  const updated = await endGiveaway(row.id);
+  dAudit(gid, "GIVEAWAY_ENDED", String(row.id), {});
+  res.json({ ok: true, success: true, item: giveawayApiRow(updated) });
+}));
+
+app.post("/api/giveaways/:id/reroll", dashboardAuth, dWrap(async (req, res) => {
+  const gid = dGid(req);
+  const row = db.prepare("SELECT * FROM giveaways WHERE id = ? AND guild_id = ?").get(Number(req.params.id), gid);
+  if (!row) throw dErr(404, "Giveaway not found");
+  if (row.status === "active") throw dErr(400, "Giveaway is still active");
+  const updated = await endGiveaway(row.id, { reroll: true });
+  dAudit(gid, "GIVEAWAY_REROLLED", String(row.id), {});
+  res.json({ ok: true, success: true, item: giveawayApiRow(updated) });
 }));
 
 // 404
