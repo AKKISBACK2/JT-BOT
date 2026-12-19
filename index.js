@@ -415,6 +415,7 @@ client.once(Events.ClientReady, async readyClient => {
   });
 
   await registerCommands();
+  await restoreGiveaways();
 });
 
 // =====================================
@@ -1575,6 +1576,8 @@ client.on(Events.InteractionCreate, async interaction => {
           "",
           "**🎉 الفعاليات**",
           "`/event` — إنشاء فعالية",
+          "`/giveaway start` — بدء سحب (للإدارة)",
+          "`/giveaway end` / `/giveaway reroll` / `/giveaway list` — إدارة السحوبات",
           "",
           "**🔊 الصوتيات**",
           "`/tempvoice-setup` — إعداد الرومات",
@@ -2891,6 +2894,329 @@ async function handleMafia(interaction) {
 
 // ---------- interaction router for the features above ----------
 
+// =====================================
+// GIVEAWAY SYSTEM
+// =====================================
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS giveaways (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  guild_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  message_id TEXT,
+  prize TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  host_id TEXT NOT NULL,
+  winners_count INTEGER NOT NULL DEFAULT 1,
+  ends_at INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  winners TEXT DEFAULT '[]',
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS giveaway_entries (
+  giveaway_id INTEGER NOT NULL,
+  user_id TEXT NOT NULL,
+  entered_at INTEGER NOT NULL,
+  PRIMARY KEY (giveaway_id, user_id)
+);
+`);
+
+const giveawayTimers = new Map();
+
+commands.push(
+  new SlashCommandBuilder()
+    .setName("giveaway")
+    .setDescription("🎉 نظام السحوبات (Giveaway)")
+    .addSubcommand(sub => sub
+      .setName("start")
+      .setDescription("بدء سحب جديد")
+      .addStringOption(o => o.setName("prize").setDescription("الجائزة").setRequired(true).setMaxLength(200))
+      .addStringOption(o => o.setName("duration").setDescription("المدة: 30m أو 2h أو 1d أو 7d").setRequired(true).setMaxLength(20))
+      .addIntegerOption(o => o.setName("winners").setDescription("عدد الفائزين (1 إلى 20)").setMinValue(1).setMaxValue(20))
+      .addChannelOption(o => o.setName("channel").setDescription("قناة السحب (الافتراضي: القناة الحالية)").addChannelTypes(ChannelType.GuildText))
+      .addStringOption(o => o.setName("description").setDescription("وصف إضافي للسحب").setMaxLength(500)))
+    .addSubcommand(sub => sub
+      .setName("end")
+      .setDescription("إنهاء سحب الآن واختيار الفائزين")
+      .addIntegerOption(o => o.setName("id").setDescription("رقم السحب (الافتراضي: أحدث سحب نشط في هذه القناة)").setMinValue(1)))
+    .addSubcommand(sub => sub
+      .setName("reroll")
+      .setDescription("إعادة سحب فائزين جدد لسحب منتهٍ")
+      .addIntegerOption(o => o.setName("id").setDescription("رقم السحب (الافتراضي: أحدث سحب منتهٍ في هذه القناة)").setMinValue(1)))
+    .addSubcommand(sub => sub
+      .setName("list")
+      .setDescription("عرض السحوبات النشطة في السيرفر"))
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+);
+
+function parseGiveawayDuration(text) {
+  const match = String(text || "").trim().toLowerCase().match(/^(\d+)\s*(s|m|h|d|w)$/);
+  if (!match) return null;
+  const amount = Number(match[1]);
+  const unitMs = { s: 1000, m: 60000, h: 3600000, d: 86400000, w: 604800000 }[match[2]];
+  const ms = amount * unitMs;
+  if (ms < 10000 || ms > 30 * 86400000) return null;
+  return ms;
+}
+
+function giveawayEntrantCount(id) {
+  return db.prepare("SELECT COUNT(*) AS count FROM giveaway_entries WHERE giveaway_id = ?").get(id).count;
+}
+
+function giveawayEmbed(row) {
+  const entrants = giveawayEntrantCount(row.id);
+  const ended = row.status !== "active";
+  let winners = [];
+  try { winners = JSON.parse(row.winners || "[]"); } catch { winners = []; }
+  const lines = [
+    `🎁 **الجائزة:** ${row.prize}`,
+    row.description ? `\n${row.description}` : "",
+    "",
+    `🏆 **عدد الفائزين:** ${row.winners_count}`,
+    `👥 **المشاركون:** ${entrants}`,
+    `👑 **المضيف:** <@${row.host_id}>`,
+    ended
+      ? `⏰ **انتهى:** <t:${Math.floor(row.ends_at / 1000)}:R>`
+      : `⏰ **ينتهي:** <t:${Math.floor(row.ends_at / 1000)}:R> (<t:${Math.floor(row.ends_at / 1000)}:f>)`
+  ];
+  if (ended) {
+    lines.push("", winners.length
+      ? `🎉 **الفائزون:** ${winners.map(id => `<@${id}>`).join("، ")}`
+      : "😢 **لا يوجد فائزون** — لم يشارك أحد في السحب.");
+  } else {
+    lines.push("", "اضغط زر **دخول السحب** للمشاركة، واضغطه مرة أخرى للانسحاب.");
+  }
+  return neonEmbed(ended ? "🎉 انتهى السحب" : "🎉 سحب جديد — GIVEAWAY", lines.join("\n"))
+    .setFooter({ text: `JT-BOT • Giveaway #${row.id}` });
+}
+
+function giveawayRow(row) {
+  const ended = row.status !== "active";
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`giveaway_join_${row.id}`)
+      .setLabel(ended ? "انتهى السحب" : `دخول السحب (${giveawayEntrantCount(row.id)})`)
+      .setEmoji("🎉")
+      .setStyle(ended ? ButtonStyle.Secondary : ButtonStyle.Primary)
+      .setDisabled(ended)
+  );
+}
+
+function pickGiveawayWinners(id, count, exclude = []) {
+  const entrants = db.prepare(
+    "SELECT user_id FROM giveaway_entries WHERE giveaway_id = ?"
+  ).all(id).map(r => r.user_id).filter(userId => !exclude.includes(userId));
+  const { randomInt } = require("node:crypto");
+  for (let i = entrants.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [entrants[i], entrants[j]] = [entrants[j], entrants[i]];
+  }
+  return entrants.slice(0, count);
+}
+
+function scheduleGiveaway(row) {
+  if (giveawayTimers.has(row.id)) clearTimeout(giveawayTimers.get(row.id));
+  const delay = row.ends_at - Date.now();
+  if (delay <= 0) {
+    endGiveaway(row.id).catch(error => console.error("❌ Giveaway end failed:", error));
+    return;
+  }
+  // setTimeout overflows above ~24.8 days, so re-check in chunks.
+  const timer = setTimeout(() => {
+    const fresh = db.prepare("SELECT * FROM giveaways WHERE id = ?").get(row.id);
+    if (fresh && fresh.status === "active") scheduleGiveaway(fresh);
+  }, Math.min(delay, 2147483647));
+  if (typeof timer.unref === "function") timer.unref();
+  giveawayTimers.set(row.id, timer);
+}
+
+async function restoreGiveaways() {
+  const active = db.prepare("SELECT * FROM giveaways WHERE status = 'active'").all();
+  for (const row of active) scheduleGiveaway(row);
+  if (active.length) console.log(`🎉 Restored ${active.length} active giveaway(s).`);
+}
+
+async function refreshGiveawayMessage(row) {
+  if (!row.message_id) return null;
+  const guild = client.guilds.cache.get(row.guild_id);
+  const channel = guild?.channels?.cache?.get(row.channel_id);
+  if (!channel || !channel.messages) return null;
+  const message = await channel.messages.fetch(row.message_id).catch(() => null);
+  if (message) {
+    await message.edit({ embeds: [giveawayEmbed(row)], components: [giveawayRow(row)] }).catch(() => {});
+  }
+  return channel;
+}
+
+async function endGiveaway(id, { reroll = false } = {}) {
+  const row = db.prepare("SELECT * FROM giveaways WHERE id = ?").get(id);
+  if (!row) return null;
+  if (!reroll && row.status !== "active") return row;
+  if (reroll && row.status === "active") return row;
+
+  if (giveawayTimers.has(id)) {
+    clearTimeout(giveawayTimers.get(id));
+    giveawayTimers.delete(id);
+  }
+
+  let previousWinners = [];
+  try { previousWinners = JSON.parse(row.winners || "[]"); } catch { previousWinners = []; }
+  const winners = pickGiveawayWinners(id, row.winners_count, reroll ? previousWinners : []);
+
+  db.prepare("UPDATE giveaways SET status = 'ended', winners = ? WHERE id = ?")
+    .run(JSON.stringify(winners), id);
+  const updated = db.prepare("SELECT * FROM giveaways WHERE id = ?").get(id);
+
+  const channel = await refreshGiveawayMessage(updated);
+  if (channel) {
+    const announcement = winners.length
+      ? `🎉 مبروك ${winners.map(userId => `<@${userId}>`).join("، ")}! فزتم بـ **${row.prize}** في السحب #${row.id}.${reroll ? " (إعادة سحب)" : ""}`
+      : `😢 انتهى السحب #${row.id} على **${row.prize}** بدون مشاركين${reroll ? " جدد" : ""}، فلا يوجد فائز.`;
+    await channel.send({
+      content: announcement,
+      allowedMentions: { users: winners }
+    }).catch(() => {});
+  }
+
+  for (const userId of winners) {
+    const user = await client.users.fetch(userId).catch(() => null);
+    if (user) {
+      await user.send(`🎉 مبروك! فزت بـ **${row.prize}** في سحب JT-BOT #${row.id}. تواصل مع إدارة السيرفر لاستلام جائزتك.`).catch(() => {});
+    }
+  }
+  return updated;
+}
+
+async function handleGiveawayJoin(interaction) {
+  const id = Number(interaction.customId.replace("giveaway_join_", ""));
+  const row = db.prepare("SELECT * FROM giveaways WHERE id = ?").get(id);
+  if (!row || row.guild_id !== interaction.guildId) {
+    await interaction.reply({ embeds: [errorEmbed("هذا السحب غير موجود.")], ephemeral: true });
+    return;
+  }
+  if (row.status !== "active" || row.ends_at <= Date.now()) {
+    await interaction.reply({ embeds: [errorEmbed("انتهى هذا السحب بالفعل.")], ephemeral: true });
+    if (row.status === "active") endGiveaway(id).catch(() => {});
+    return;
+  }
+  const existing = db.prepare(
+    "SELECT 1 FROM giveaway_entries WHERE giveaway_id = ? AND user_id = ?"
+  ).get(id, interaction.user.id);
+  if (existing) {
+    db.prepare("DELETE FROM giveaway_entries WHERE giveaway_id = ? AND user_id = ?")
+      .run(id, interaction.user.id);
+  } else {
+    db.prepare("INSERT INTO giveaway_entries (giveaway_id, user_id, entered_at) VALUES (?, ?, ?)")
+      .run(id, interaction.user.id, Date.now());
+  }
+  const fresh = db.prepare("SELECT * FROM giveaways WHERE id = ?").get(id);
+  await interaction.update({ embeds: [giveawayEmbed(fresh)], components: [giveawayRow(fresh)] });
+  await interaction.followUp({
+    content: existing ? "↩️ انسحبت من السحب." : `🎉 دخلت السحب على **${row.prize}**، بالتوفيق!`,
+    ephemeral: true
+  }).catch(() => {});
+}
+
+async function handleGiveawayCommand(interaction) {
+  if (!isStaff(interaction.member)) {
+    await interaction.reply({ embeds: [errorEmbed("تحتاج صلاحية إدارة السيرفر لاستخدام نظام السحوبات.")], ephemeral: true });
+    return;
+  }
+  const sub = interaction.options.getSubcommand();
+
+  if (sub === "start") {
+    const prize = interaction.options.getString("prize");
+    const durationMs = parseGiveawayDuration(interaction.options.getString("duration"));
+    if (!durationMs) {
+      await interaction.reply({
+        embeds: [errorEmbed("صيغة المدة غير صحيحة. استخدم مثلاً: `30m` أو `2h` أو `1d` أو `7d` (من 10 ثوانٍ إلى 30 يوماً).")],
+        ephemeral: true
+      });
+      return;
+    }
+    const winnersCount = interaction.options.getInteger("winners") || 1;
+    const channel = interaction.options.getChannel("channel") || interaction.channel;
+    const description = interaction.options.getString("description") || "";
+    const endsAt = Date.now() + durationMs;
+
+    const result = db.prepare(`
+      INSERT INTO giveaways (guild_id, channel_id, prize, description, host_id, winners_count, ends_at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(interaction.guildId, channel.id, prize, description, interaction.user.id, winnersCount, endsAt, Date.now());
+    const row = db.prepare("SELECT * FROM giveaways WHERE id = ?").get(result.lastInsertRowid);
+
+    let message;
+    try {
+      message = await channel.send({ embeds: [giveawayEmbed(row)], components: [giveawayRow(row)] });
+    } catch (error) {
+      db.prepare("DELETE FROM giveaways WHERE id = ?").run(row.id);
+      await interaction.reply({
+        embeds: [errorEmbed("تعذر إرسال رسالة السحب في القناة المحددة. تأكد من صلاحيات البوت فيها.")],
+        ephemeral: true
+      });
+      return;
+    }
+    db.prepare("UPDATE giveaways SET message_id = ? WHERE id = ?").run(message.id, row.id);
+    scheduleGiveaway({ ...row, message_id: message.id });
+    await interaction.reply({
+      embeds: [successEmbed("بدأ السحب 🎉", `السحب #${row.id} على **${prize}** بدأ في ${channel} وينتهي <t:${Math.floor(endsAt / 1000)}:R>.`)],
+      ephemeral: true
+    });
+    return;
+  }
+
+  if (sub === "list") {
+    const active = db.prepare(
+      "SELECT * FROM giveaways WHERE guild_id = ? AND status = 'active' ORDER BY ends_at ASC LIMIT 20"
+    ).all(interaction.guildId);
+    const text = active.length
+      ? active.map(r => `**#${r.id}** — ${r.prize} • <#${r.channel_id}> • 👥 ${giveawayEntrantCount(r.id)} • ينتهي <t:${Math.floor(r.ends_at / 1000)}:R>`).join("\n")
+      : "لا توجد سحوبات نشطة حالياً.";
+    await interaction.reply({ embeds: [neonEmbed("🎉 السحوبات النشطة", text)], ephemeral: true });
+    return;
+  }
+
+  // end / reroll
+  const wantedStatus = sub === "end" ? "active" : "ended";
+  const idOption = interaction.options.getInteger("id");
+  const row = idOption
+    ? db.prepare("SELECT * FROM giveaways WHERE id = ? AND guild_id = ?").get(idOption, interaction.guildId)
+    : db.prepare(
+        "SELECT * FROM giveaways WHERE guild_id = ? AND channel_id = ? AND status = ? ORDER BY id DESC LIMIT 1"
+      ).get(interaction.guildId, interaction.channelId, wantedStatus);
+
+  if (!row) {
+    await interaction.reply({
+      embeds: [errorEmbed(sub === "end"
+        ? "لا يوجد سحب نشط بهذا الرقم أو في هذه القناة."
+        : "لا يوجد سحب منتهٍ بهذا الرقم أو في هذه القناة لإعادة سحبه.")],
+      ephemeral: true
+    });
+    return;
+  }
+  if (sub === "end" && row.status !== "active") {
+    await interaction.reply({ embeds: [errorEmbed(`السحب #${row.id} منتهٍ بالفعل. استخدم \`/giveaway reroll\` لإعادة السحب.`)], ephemeral: true });
+    return;
+  }
+  if (sub === "reroll" && row.status === "active") {
+    await interaction.reply({ embeds: [errorEmbed(`السحب #${row.id} ما زال نشطاً. أنهِه أولاً بـ \`/giveaway end\`.`)], ephemeral: true });
+    return;
+  }
+
+  await interaction.deferReply({ ephemeral: true });
+  const updated = await endGiveaway(row.id, { reroll: sub === "reroll" });
+  let winners = [];
+  try { winners = JSON.parse(updated?.winners || "[]"); } catch { winners = []; }
+  await interaction.editReply({
+    embeds: [successEmbed(
+      sub === "end" ? "انتهى السحب 🎉" : "تمت إعادة السحب 🎉",
+      winners.length
+        ? `فائزون السحب #${row.id}: ${winners.map(userId => `<@${userId}>`).join("، ")}`
+        : `السحب #${row.id} انتهى بدون فائزين.`
+    )]
+  });
+}
+
 async function handleFeatureInteraction(interaction) {
   if (interaction.isButton() && interaction.customId.startsWith("ticket_rate_")) {
     const [, , ticketId, stars] = interaction.customId.split("_");
@@ -2915,12 +3241,22 @@ async function handleFeatureInteraction(interaction) {
 
   if (!interaction.guild) return false;
 
+  if (interaction.isButton() && interaction.customId.startsWith("giveaway_join_")) {
+    await handleGiveawayJoin(interaction);
+    return true;
+  }
+
   if ((interaction.isButton() || interaction.isStringSelectMenu()) && interaction.customId.startsWith("mafia_")) {
     await handleMafia(interaction);
     return true;
   }
 
   if (!interaction.isChatInputCommand()) return false;
+
+  if (interaction.commandName === "giveaway") {
+    await handleGiveawayCommand(interaction);
+    return true;
+  }
 
   if (interaction.commandName === "mafia") {
     const channel = interaction.channel;
