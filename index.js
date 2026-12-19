@@ -4268,7 +4268,9 @@ async function handleAiInteraction(interaction) {
     }
     await interaction.deferUpdate();
     const result = await executeAiTool({ guild: interaction.guild, member: interaction.member, channel: interaction.channel }, pending.tool, pending.args, true);
-    await interaction.editReply({ content: result.ok ? `✅ ${result.message}` : `❌ ${result.error}`, embeds: [], components: [] });
+    const doneText = result.ok ? `✅ ${result.message}` : `❌ ${result.error}`;
+    await interaction.editReply({ content: doneText, embeds: [], components: [] })
+      .catch(async () => { await interaction.channel?.send({ content: doneText, allowedMentions: { parse: [] } }).catch(() => {}); });
     return true;
   }
 
