@@ -3433,9 +3433,9 @@ function recordAiUsage(guildId, entry) {
   }
 }
 
-async function fetchWithTimeout(url, options) {
+async function fetchWithTimeout(url, options, timeoutMs = 30000) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 30000);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, { ...options, signal: controller.signal });
   } finally {
@@ -3914,30 +3914,77 @@ async function aiGenerateImageBuffer(prompt, width, height) {
   if (!text) throw new Error("وصف الصورة مطلوب.");
   const w = Math.max(256, Math.min(1920, Math.floor(Number(width) || 1280)));
   const h = Math.max(256, Math.min(1920, Math.floor(Number(height) || 720)));
+  const problems = [];
   if (process.env.GEMINI_API_KEY) {
     const model = process.env.GEMINI_IMAGE_MODEL || "gemini-2.5-flash-image";
-    const res = await fetchWithTimeout(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: `${text}. Image size ${w}x${h}.` }] }],
-        generationConfig: { responseModalities: ["IMAGE"] }
-      })
-    });
-    const data = await res.json().catch(() => null);
-    const part = data?.candidates?.[0]?.content?.parts?.find(x => x.inlineData?.data);
-    if (res.ok && part) return Buffer.from(part.inlineData.data, "base64");
-    if (!res.ok) console.error("⚠️ Gemini image failed:", res.status, data?.error?.message || "");
+    const ratios = [[1,1],[3,2],[2,3],[3,4],[4,3],[4,5],[5,4],[9,16],[16,9],[21,9]];
+    const aspectRatio = ratios.sort((a,b) => Math.abs(a[0]/a[1]-w/h) - Math.abs(b[0]/b[1]-w/h))[0].join(":");
+    try {
+      const res = await fetchWithTimeout(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text }] }],
+          generationConfig: { responseModalities: ["TEXT", "IMAGE"], imageConfig: { aspectRatio } }
+        })
+      }, 120000);
+      const data = await res.json().catch(() => null);
+      const part = data?.candidates?.[0]?.content?.parts?.find(x => x.inlineData?.data);
+      if (res.ok && part) return Buffer.from(part.inlineData.data, "base64");
+      const msg = data?.error?.message || `HTTP ${res.status}`;
+      console.error("⚠️ Gemini image failed:", res.status, msg);
+      problems.push(res.status === 429
+        ? "Gemini وصل حدّه (نموذج الصور غالباً يحتاج تفعيل فوترة/خطة مدفوعة، المفتاح المجاني وحده قد لا يكفي)"
+        : `Gemini: ${msg}`);
+    } catch (e) {
+      console.error("⚠️ Gemini image error:", e.message);
+      problems.push("Gemini ما رد خلال المهلة");
+    }
   }
-  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(text)}?width=${w}&height=${h}&nologo=true&seed=${Date.now() % 100000}`;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 90000);
+  // Free fallback: Pollinations Classic (no key, ~1 image / 45s per IP, max 768x768 area, JPEG)
+  const scale = Math.min(1, 768 / Math.max(w, h));
+  const fw = Math.max(256, Math.round(w * scale)), fh = Math.max(256, Math.round(h * scale));
+  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(text)}?width=${fw}&height=${fh}&seed=${Date.now() % 100000}`;
   try {
-    const response = await fetch(url, { signal: controller.signal });
-    if (!response.ok) throw new Error(`فشل إنشاء الصورة (${response.status})، حاول مرة أخرى.`);
-    return Buffer.from(await response.arrayBuffer());
-  } finally {
-    clearTimeout(timeout);
+    const response = await fetchWithTimeout(url, {}, 120000);
+    const type = response.headers.get("content-type") || "";
+    if (response.ok && type.startsWith("image/")) return Buffer.from(await response.arrayBuffer());
+    const wait = response.headers.get("retry-after");
+    problems.push((response.status === 402 || response.status === 429)
+      ? `الخدمة المجانية مشغولة (صورة واحدة كل 45 ثانية)${wait ? `، جرّب بعد ${wait} ثانية` : "، جرّب بعد دقيقة"}`
+      : `الخدمة المجانية ردّت ${response.status}`);
+  } catch (e) {
+    problems.push("الخدمة المجانية ما ردت خلال المهلة");
+  }
+  throw new Error(`فشل إنشاء الصورة: ${problems.join("؛ ")}.`);
+}
+
+// Discord limits: emoji 128x128 & <=256KiB; sticker exactly 320x320 PNG & <=512KiB.
+async function aiResizeForDiscord(buffer, kind) {
+  const { Jimp, JimpMime } = require("jimp");
+  const image = await Jimp.fromBuffer(buffer);
+  if (kind === "sticker") {
+    image.cover({ w: 320, h: 320 });
+    let out = Buffer.from(await image.getBuffer(JimpMime.png));
+    if (out.length > 500 * 1024) { // shrink colour depth via posterize, keep 320x320
+      image.posterize(32);
+      out = Buffer.from(await image.getBuffer(JimpMime.png));
+    }
+    if (out.length > 512 * 1024) throw new Error("الصورة أكبر من حد الستيكر في Discord (512KB) حتى بعد الضغط، جرّب وصفاً أبسط.");
+    return out;
+  }
+  image.cover({ w: 128, h: 128 });
+  let out = Buffer.from(await image.getBuffer(JimpMime.png));
+  if (out.length > 250 * 1024) out = Buffer.from(await image.getBuffer(JimpMime.jpeg, { quality: 82 }));
+  if (out.length > 256 * 1024) throw new Error("الصورة أكبر من حد الإيموجي في Discord (256KB) حتى بعد الضغط، جرّب وصفاً أبسط.");
+  return out;
+}
+
+const CREATE_EXPRESSIONS = PermissionFlagsBits.CreateGuildExpressions || (1n << 43n);
+function assertBotCanCreateExpressions(ctx) {
+  const me = ctx.guild.members.me;
+  if (me && !me.permissions.has(PermissionFlagsBits.Administrator) && !me.permissions.has(CREATE_EXPRESSIONS)) {
+    throw new Error("رتبة البوت ناقصها صلاحية «Create Expressions / إنشاء التعبيرات» (غير إدارة التعبيرات). فعّلها في رتبة البوت من إعدادات السيرفر ثم حاول مرة أخرى.");
   }
 }
 
@@ -4147,21 +4194,25 @@ Object.assign(AI_HANDLERS, {
     }
   },
   create_emoji: {
-    perm: PermissionFlagsBits.ManageGuildExpressions, permLabel: "إدارة الإيموجيات والستيكرات", changes: true,
+    perm: CREATE_EXPRESSIONS, permLabel: "إنشاء الإيموجيات والستيكرات", changes: true,
     async run(ctx, args) {
+      assertBotCanCreateExpressions(ctx);
       const name = String(args.name || "").trim().replace(/\s+/g, "_").replace(/[^\w]/g, "").slice(0, 32);
       if (name.length < 2) throw new Error("اسم الإيموجي يجب أن يكون حرفين على الأقل وبالإنجليزية.");
-      const buffer = args.image_url ? await aiFetchImageBuffer(args.image_url) : await aiGenerateImageBuffer(args.prompt || name, 512, 512);
+      const raw = args.image_url ? await aiFetchImageBuffer(args.image_url) : await aiGenerateImageBuffer(args.prompt || name, 512, 512);
+      const buffer = await aiResizeForDiscord(raw, "emoji");
       const emoji = await ctx.guild.emojis.create({ attachment: buffer, name, reason: reasonOf(ctx) });
       return `تم إنشاء الإيموجي ${emoji} باسم :${name}:`;
     }
   },
   create_sticker: {
-    perm: PermissionFlagsBits.ManageGuildExpressions, permLabel: "إدارة الإيموجيات والستيكرات", changes: true,
+    perm: CREATE_EXPRESSIONS, permLabel: "إنشاء الإيموجيات والستيكرات", changes: true,
     async run(ctx, args) {
+      assertBotCanCreateExpressions(ctx);
       const name = String(args.name || "").trim().slice(0, 30);
       if (name.length < 2) throw new Error("اسم الستيكر قصير جداً.");
-      const buffer = args.image_url ? await aiFetchImageBuffer(args.image_url) : await aiGenerateImageBuffer(args.prompt || name, 512, 512);
+      const raw = args.image_url ? await aiFetchImageBuffer(args.image_url) : await aiGenerateImageBuffer(args.prompt || name, 512, 512);
+      const buffer = await aiResizeForDiscord(raw, "sticker");
       const sticker = await ctx.guild.stickers.create({
         file: buffer, name,
         tags: String(args.tags || "jt").slice(0, 200),
