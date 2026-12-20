@@ -3591,7 +3591,7 @@ AI_TOOLS.push(
   aiTool("set_channel_topic", "تغيير وصف (Topic) قناة نصية.", { channel: aiStr("القناة، الافتراضي الحالية"), topic: aiStr("الوصف الجديد") }, ["topic"]),
   aiTool("disconnect_member", "فصل عضو من الروم الصوتي.", { member: aiStr("العضو") }, ["member"]),
   aiTool("server_stats", "إحصائيات السيرفر: الأعضاء والقنوات والرتب وتاريخ الإنشاء."),
-  aiTool("generate_image", "إنشاء صورة بالذكاء الاصطناعي وإرسالها في قناة (بنرات، خلفيات، شعارات، صور تذاكر). اكتب الوصف بالإنجليزية مفصلاً مع النص المطلوب داخل الصورة إن وجد.", { prompt: aiStr("وصف الصورة بالإنجليزية"), channel: aiStr("القناة، الافتراضي الحالية"), width: { type: "integer", description: "العرض، الافتراضي 1280" }, height: { type: "integer", description: "الارتفاع، الافتراضي 720" } }, ["prompt"]),
+  aiTool("generate_image", "إنشاء صورة بالذكاء الاصطناعي وإرسالها في قناة (بنرات، خلفيات، شعارات، صور تذاكر). اكتب الوصف بالإنجليزية مفصلاً مع النص المطلوب داخل الصورة إن وجد.", { prompt: aiStr("وصف الصورة بالإنجليزية"), channel: aiStr("القناة، الافتراضي الحالية"), width: { type: "integer", description: "العرض، الافتراضي 1280" }, height: { type: "integer", description: "الارتفاع، الافتراضي 720" }, overlay_text: aiStr("نص عربي يُكتب فوق الصورة بخط واضح مثل تذاكر؛ عند وجوده اطلب الخلفية بدون نص") }, ["prompt"]),
   aiTool("create_emoji", "إنشاء إيموجي جديد في السيرفر من صورة مولّدة بوصف، أو من رابط صورة. الاسم إنجليزي بدون مسافات.", { name: aiStr("اسم الإيموجي بالإنجليزية"), prompt: aiStr("وصف الصورة بالإنجليزية إن لم يوجد رابط"), image_url: aiStr("رابط صورة جاهزة اختياري") }, ["name"]),
   aiTool("create_sticker", "إنشاء ستيكر جديد في السيرفر من صورة مولّدة بوصف، أو من رابط صورة.", { name: aiStr("اسم الستيكر"), prompt: aiStr("وصف الصورة بالإنجليزية إن لم يوجد رابط"), image_url: aiStr("رابط صورة جاهزة اختياري"), tags: aiStr("وسم الستيكر") }, ["name"]),
   aiTool("send_panel", "إرسال لوحة البوت (تقديم، تذاكر، روم مؤقت، متجر، مساعدة) في قناة.", { type: { type: "string", enum: ["application", "ticket", "tempvoice", "shop", "help"] }, channel: aiStr("القناة"), title: aiStr("عنوان اختياري"), description: aiStr("وصف اختياري") }, ["type", "channel"])
@@ -3909,6 +3909,27 @@ async function aiFetchImageBuffer(url) {
   return buffer;
 }
 
+let aiFontPath = null;
+async function aiOverlayText(buffer, text) {
+  const sharp = require("sharp");
+  const fs = require("fs");
+  if (!aiFontPath || !fs.existsSync(aiFontPath)) {
+    aiFontPath = "/tmp/NotoKufiArabic.ttf";
+    const res = await fetchWithTimeout("https://github.com/google/fonts/raw/main/ofl/notokufiarabic/NotoKufiArabic%5Bwght%5D.ttf", {}, 60000);
+    if (!res.ok) throw new Error("font download failed");
+    fs.writeFileSync(aiFontPath, Buffer.from(await res.arrayBuffer()));
+  }
+  const meta = await sharp(buffer).metadata();
+  const W = meta.width || 1280, H = meta.height || 720;
+  const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const size = Math.max(48, Math.round(W / Math.max(6, text.length * 0.95)));
+  const txt = await sharp({ text: { text: `<span foreground="#e9d5ff"><b>${esc}</b></span>`, font: `Noto Kufi Arabic Bold ${size}`, fontfile: aiFontPath, rgba: true, dpi: 150 } }).png().toBuffer();
+  const tm = await sharp(txt).metadata();
+  const glow = await sharp(txt).blur(18).modulate({ brightness: 1.6 }).png().toBuffer();
+  const left = Math.max(0, Math.round((W - tm.width) / 2)), top = Math.max(0, Math.round((H - tm.height) / 2));
+  return sharp(buffer).resize(W, H).composite([{ input: glow, left, top }, { input: txt, left, top }]).png().toBuffer();
+}
+
 async function aiGenerateImageBuffer(prompt, width, height) {
   const text = String(prompt || "").trim();
   if (!text) throw new Error("وصف الصورة مطلوب.");
@@ -4188,7 +4209,9 @@ Object.assign(AI_HANDLERS, {
     async run(ctx, args) {
       const channel = findChannel(ctx.guild, args.channel, ctx.channel);
       if (!channel.isTextBased() || !channel.send) throw new Error("لا يمكن إرسال صورة في هذه القناة.");
-      const buffer = await aiGenerateImageBuffer(args.prompt, args.width || 1280, args.height || 720);
+      const overlay = String(args.overlay_text || "").trim();
+      let buffer = await aiGenerateImageBuffer(overlay ? `${args.prompt}, absolutely no text, no letters, empty glowing center` : args.prompt, args.width || 1280, args.height || 720);
+      if (overlay) buffer = await aiOverlayText(buffer, overlay).catch(e => { console.error("overlay failed", e.message); return buffer; });
       await channel.send({ files: [new AttachmentBuilder(buffer, { name: "jt-image.png" })] });
       return `تم إنشاء الصورة وإرسالها في ${channel.name}.`;
     }
