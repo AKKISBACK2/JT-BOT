@@ -3326,7 +3326,7 @@ async function handleFeatureInteraction(interaction) {
 const GROQ_MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
 const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite";
-const AI_MAX_TOKENS = Number(process.env.AI_MAX_TOKENS) || 2048;
+const AI_MAX_TOKENS = Number(process.env.AI_MAX_TOKENS) || 1024;
 const AI_COOLDOWN_MS = (Number(process.env.AI_COOLDOWN_SECONDS) || 8) * 1000;
 const AI_MAX_PARALLEL = Number(process.env.AI_MAX_PARALLEL) || 4;
 const AI_HISTORY_LIMIT = 10;
@@ -3460,7 +3460,7 @@ const groqAdapter = {
   async generate(state) {
     const body = { model: GROQ_MODEL, messages: state.messages, max_completion_tokens: AI_MAX_TOKENS };
     if (state.tools.length) { body.tools = state.tools; body.tool_choice = "auto"; }
-    if (GROQ_MODEL.includes("gpt-oss")) body.reasoning_effort = "medium";
+    if (GROQ_MODEL.includes("gpt-oss")) body.reasoning_effort = "low";
     const response = await fetchWithTimeout("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${process.env.GROQ_API_KEY}` },
@@ -3580,9 +3580,9 @@ const geminiAdapter = {
 
 function aiProviders() {
   const list = [];
-  if (process.env.GEMINI_API_KEY) list.push(geminiAdapter);
-  if (process.env.CEREBRAS_API_KEY) list.push(cerebrasAdapter);
   if (process.env.OPENROUTER_API_KEY) list.push(openrouterAdapter);
+  if (process.env.CEREBRAS_API_KEY) list.push(cerebrasAdapter);
+  if (process.env.GEMINI_API_KEY) list.push(geminiAdapter);
   if (process.env.GROQ_API_KEY) list.push(groqAdapter);
   if (process.env.AI_PROVIDER === "groq") list.reverse();
   return list;
