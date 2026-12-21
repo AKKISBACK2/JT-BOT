@@ -1640,7 +1640,7 @@ client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
       const room = await guild.channels.create({
         name: `🔊・${newState.member.user.username}`,
         type: ChannelType.GuildVoice,
-        parent: getSetting(guild.id, "tempvoice_category") || newState.channel.parentId || undefined,
+        parent: getSetting(guild.id, "tempvoice_category") || newState.channel?.parentId || undefined,
         permissionOverwrites: [
           {
             id: newState.member.id,
@@ -3433,7 +3433,7 @@ function recordAiUsage(guildId, entry) {
   }
 }
 
-async function fetchWithTimeout(url, options, timeoutMs = 30000) {
+async function fetchWithTimeout(url, options, timeoutMs = 90000) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -3527,7 +3527,7 @@ function openAiAdapter(name, url, keyEnv, modelEnv, defaultModel, extraHeaders) 
 }
 
 const cerebrasAdapter = openAiAdapter("cerebras", "https://api.cerebras.ai/v1/chat/completions", "CEREBRAS_API_KEY", "CEREBRAS_MODEL", "llama-3.3-70b");
-const openrouterAdapter = openAiAdapter("openrouter", "https://openrouter.ai/api/v1/chat/completions", "OPENROUTER_API_KEY", "OPENROUTER_MODEL", "deepseek/deepseek-chat-v3-0324:free", { "x-title": "JT-BOT" });
+const openrouterAdapter = openAiAdapter("openrouter", "https://openrouter.ai/api/v1/chat/completions", "OPENROUTER_API_KEY", "OPENROUTER_MODEL", "openrouter/free", { "x-title": "JT-BOT" });
 
 const geminiAdapter = {
   name: "gemini",
@@ -3840,7 +3840,7 @@ const AI_HANDLERS = {
         await ch.setPosition(i).catch(() => {});
         made.push(name);
         if (readOnly) {
-          const pins = await ch.messages.fetchPinned().catch(() => null);
+          const pins = await ch.messages.fetchPins().catch(() => null);
           if (!pins || pins.size === 0) {
             const msg = await ch.send("⛏️ **أهلاً بكم في منطقة ماينكرافت الخاصة**\n\n• ممنوع التخريب والسرقة\n• احترم بيوت غيرك\n• آي بي السيرفر: `اكتبه هنا`").catch(() => null);
             if (msg) await msg.pin().catch(() => {});
