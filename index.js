@@ -3563,6 +3563,7 @@ const AI_TOOLS = [
   aiTool("create_role", "إنشاء رتبة جديدة بدون صلاحيات خاصة.", { name: aiStr("اسم الرتبة"), color: aiStr("لون hex مثل #9333ea"), hoist: { type: "boolean", description: "عرضها منفصلة في قائمة الأعضاء" }, mentionable: { type: "boolean", description: "السماح بمنشنها" } }, ["name"]),
   aiTool("edit_role", "تعديل اسم أو لون رتبة.", { role: aiStr("الرتبة"), name: aiStr("الاسم الجديد"), color: aiStr("لون hex") }, ["role"]),
   aiTool("delete_role", "حذف رتبة (يتطلب تأكيد بزر).", { role: aiStr("الرتبة") }, ["role"]),
+  aiTool("setup_minecraft_area", "إنشاء منطقة ماينكرافت الخاصة كاملة بخطوة واحدة: رتبة Minecraft وفئة وقنوات مرتبة بإيموجيات وصلاحيات، مع تنظيف النسخ المكررة. استخدمها مباشرة عند طلب إنشاء قنوات/منطقة ماينكرافت بدل إنشاء كل قناة لوحدها.", {}, []),
   aiTool("create_channel", "إنشاء قناة أو كاتيجوري.", { name: aiStr("الاسم"), type: { type: "string", enum: ["text", "voice", "category"], description: "نوع القناة" }, category: aiStr("اسم الكاتيجوري أو معرّفه (اختياري)"), is_private: { type: "boolean", description: "قناة خاصة مخفية عن الجميع" }, private_role: aiStr("رتبة مسموح لها رؤية القناة الخاصة والمشاركة فيها"), read_only: { type: "boolean", description: "منع الرتبة من الكتابة، للقراءة فقط" }, topic: aiStr("وصف القناة النصية (اختياري)") }, ["name", "type"]),
   aiTool("rename_channel", "تغيير اسم قناة.", { channel: aiStr("القناة"), name: aiStr("الاسم الجديد") }, ["channel", "name"]),
   aiTool("delete_channel", "حذف قناة (يتطلب تأكيد بزر).", { channel: aiStr("القناة") }, ["channel"]),
@@ -3757,6 +3758,55 @@ const AI_HANDLERS = {
       const name = role.name;
       await role.delete(reasonOf(ctx));
       return `تم حذف الرتبة ${name}.`;
+    }
+  },
+  setup_minecraft_area: {
+    perm: PermissionFlagsBits.ManageChannels, permLabel: "إدارة القنوات", changes: true,
+    async run(ctx) {
+      const guild = ctx.guild;
+      let role = guild.roles.cache.find(r => r.name.toLowerCase() === "minecraft");
+      if (!role) role = await guild.roles.create({ name: "Minecraft", color: 0x22c55e, hoist: true, mentionable: true, reason: reasonOf(ctx) });
+      const overwrites = readOnly => ([
+        { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
+        { id: role.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect, PermissionFlagsBits.Speak, PermissionFlagsBits.ReadMessageHistory], deny: readOnly ? [PermissionFlagsBits.SendMessages] : [] },
+        { id: client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ManageChannels] }
+      ]);
+      const cats = [...guild.channels.cache.values()].filter(c => c.type === ChannelType.GuildCategory && /minecraft/i.test(c.name));
+      let category = cats[0];
+      if (!category) category = await guild.channels.create({ name: "⛏️・MINECRAFT", type: ChannelType.GuildCategory, permissionOverwrites: overwrites(false), reason: reasonOf(ctx) });
+      else await category.setName("⛏️・MINECRAFT").catch(() => {});
+      await category.permissionOverwrites.set(overwrites(false)).catch(() => {});
+      const wanted = [
+        ["📌・قوانين-السيرفر", ChannelType.GuildText, true, "قوانين سيرفر ماينكرافت وآي بي الدخول"],
+        ["💬・شات-ماينكرافت", ChannelType.GuildText, false, "كلام اللعب والتنسيق"],
+        ["📸・صور-البناء", ChannelType.GuildText, false, "صور بيوتكم ومشاريعكم"],
+        ["📍・إحداثيات", ChannelType.GuildText, false, "إحداثيات البيوت والأماكن المهمة"],
+        ["🔊・لوبي-ماينكرافت", ChannelType.GuildVoice, false, null],
+        ["💤・AFK", ChannelType.GuildVoice, false, null]
+      ];
+      const made = [];
+      for (let i = 0; i < wanted.length; i++) {
+        const [name, type, readOnly, topic] = wanted[i];
+        const bare = name.replace(/^[^\p{L}\p{N}]+/u, "");
+        let ch = guild.channels.cache.find(c => c.parentId === category.id && c.type === type && (c.name === name || c.name.replace(/^[^\p{L}\p{N}]+/u, "") === bare));
+        if (!ch) ch = await guild.channels.create({ name, type, parent: category.id, topic: topic || undefined, permissionOverwrites: overwrites(readOnly), reason: reasonOf(ctx) });
+        else { await ch.setName(name).catch(() => {}); await ch.permissionOverwrites.set(overwrites(readOnly)).catch(() => {}); }
+        await ch.setPosition(i).catch(() => {});
+        made.push(name);
+        if (readOnly) {
+          const pins = await ch.messages.fetchPinned().catch(() => null);
+          if (!pins || pins.size === 0) {
+            const msg = await ch.send("⛏️ **أهلاً بكم في منطقة ماينكرافت الخاصة**\n\n• ممنوع التخريب والسرقة\n• احترم بيوت غيرك\n• آي بي السيرفر: `اكتبه هنا`").catch(() => null);
+            if (msg) await msg.pin().catch(() => {});
+          }
+        }
+      }
+      // clean duplicate minecraft categories and their duplicate channels
+      for (const dup of cats.slice(1)) {
+        for (const ch of [...guild.channels.cache.values()].filter(c => c.parentId === dup.id)) await ch.delete(reasonOf(ctx)).catch(() => {});
+        await dup.delete(reasonOf(ctx)).catch(() => {});
+      }
+      return `تم إنشاء منطقة ماينكرافت كاملة بخطوة واحدة: رتبة Minecraft وفئة ⛏️・MINECRAFT وقنوات ${made.join("، ")}، ونُظّفت النسخ المكررة. أعطِ رتبة Minecraft لمن يلعب معك.`;
     }
   },
   create_channel: {
