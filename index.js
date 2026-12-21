@@ -1695,12 +1695,37 @@ app.use(express.json());
 // Serve the dashboard website (public/index.html) from the bot itself,
 // so opening the hosting URL shows the control panel.
 const path = require("node:path");
-app.use(express.static(path.join(__dirname, "..", "public"), {
-  index: "index.html",
-  setHeaders: (res, filePath) => {
-    if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache");
-  }
-}));
+const fs = require("node:fs");
+// Serve only the dashboard page itself, wherever it was uploaded
+// (public/index.html or a plain index.html beside the bot file).
+// Never static-serve the bot folder: it holds the code and database.
+app.get(["/", "/index.html"], (req, res, next) => {
+  const candidates = [
+    path.join(__dirname, "public", "index.html"),
+    path.join(__dirname, "..", "public", "index.html"),
+    path.join(process.cwd(), "public", "index.html"),
+    path.join(__dirname, "index.html"),
+    path.join(process.cwd(), "index.html")
+  ];
+  const file = candidates.find(f => fs.existsSync(f));
+  if (!file) return next();
+  res.setHeader("Cache-Control", "no-cache");
+  res.sendFile(file);
+});
+// The bot file lives at the repo root on Bot-Hosting/GitHub but under src/
+// on the PC, so serve public/ from whichever layout is actually present.
+for (const publicDir of [
+  path.join(__dirname, "public"),
+  path.join(__dirname, "..", "public"),
+  path.join(process.cwd(), "public")
+]) {
+  app.use(express.static(publicDir, {
+    index: "index.html",
+    setHeaders: (res, filePath) => {
+      if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache");
+    }
+  }));
+}
 
 function dashboardAuth(req, res, next) {
   if (!DASHBOARD_TOKEN) {
@@ -2024,62 +2049,80 @@ app.get("/api/guild-info", dashboardAuth, dWrap(async (req, res) => {
   res.json({
     ok: true, guildId: gid, name: guild.name, icon: guild.iconURL() || client.user.displayAvatarURL(),
     channels: guild.channels.cache.map(c => ({ id: c.id, name: c.name, type: c.type, parent: c.parentId })),
-    roles: guild.roles.cache.map(r => ({ id: r.id, name: r.name }))
+    roles: guild.roles.cache.map(r => ({ id: r.id, name: r.name, managed: r.managed, position: r.position }))
   });
 }));
 
 app.get("/api/members", dashboardAuth, dWrap(async (req, res) => {
   const guild = dGuild(dGid(req));
   await guild.members.fetch().catch(() => {});
-  res.json({ ok: true, members: guild.members.cache.map(m => ({ id: m.id, name: m.displayName, tag: m.user.tag, bot: m.user.bot, avatar: m.user.displayAvatarURL(), roles: m.roles.cache.map(r => r.id) })) });
+  const members = guild.members.cache.map(m => ({ id: m.id, name: m.displayName, tag: m.user.tag, bot: m.user.bot, owner: m.id === guild.ownerId, avatar: m.user.displayAvatarURL(), roles: m.roles.cache.map(r => r.id) }));
+  members.sort((a, b) => a.name.localeCompare(b.name, "ar"));
+  res.json({ ok: true, members });
 }));
 app.post("/api/members/:id/role", dashboardAuth, dWrap(async (req, res) => {
-  const guild = dGuild(dGid(req));
+  const gid = dGid(req);
+  const guild = dGuild(gid);
   const member = await guild.members.fetch(req.params.id);
-  if (req.body?.remove) await member.roles.remove(req.body.roleId); else await member.roles.add(req.body.roleId);
+  const role = guild.roles.cache.get(String(req.body?.roleId || ""));
+  if (!role) throw dErr(400, "اختر رتبة صحيحة أولاً");
+  if (role.id === guild.id) throw dErr(400, "رتبة @everyone ما تنضاف ولا تنشال يدوياً");
+  if (role.managed) throw dErr(400, "هذه رتبة مُدارة من بوت أو خدمة، ما تتعدل يدوياً");
+  if (role.position >= guild.members.me.roles.highest.position) throw dErr(400, "رتبة البوت لازم تكون أعلى من هذه الرتبة عشان يقدر يعطيها");
+  if (req.body?.remove) await member.roles.remove(role); else await member.roles.add(role);
+  dAudit(gid, req.body?.remove ? "member_role_remove" : "member_role_add", member.id, { roleId: role.id, roleName: role.name });
   res.json({ ok: true });
 }));
 app.post("/api/members/:id/action", dashboardAuth, dWrap(async (req, res) => {
-  const guild = dGuild(dGid(req));
+  const gid = dGid(req);
+  const guild = dGuild(gid);
   const member = await guild.members.fetch(req.params.id);
   const action = req.body?.action;
+  if (member.id === guild.ownerId) throw dErr(400, "ما يقدر البوت يعاقب مالك السيرفر");
+  if (member.id === client.user.id) throw dErr(400, "ما يقدر البوت يعاقب نفسه");
+  if (member.roles.highest.position >= guild.members.me.roles.highest.position) throw dErr(400, "رتبة هذا العضو أعلى من رتبة البوت أو تساويها، ارفع رتبة البوت أولاً");
   if (action === "kick") await member.kick(req.body?.reason || "Dashboard");
   else if (action === "ban") await member.ban({ reason: req.body?.reason || "Dashboard" });
-  else if (action === "timeout") await member.timeout((Number(req.body?.minutes) || 10) * 60000, req.body?.reason || "Dashboard");
+  else if (action === "timeout") {
+    const minutes = Math.min(40320, Math.max(1, Number(req.body?.minutes) || 10));
+    await member.timeout(minutes * 60000, req.body?.reason || "Dashboard");
+  }
   else if (action === "untimeout") await member.timeout(null);
-  else throw new Error("إجراء غير معروف");
+  else throw dErr(400, "إجراء غير معروف");
+  dAudit(gid, "member_" + action, member.id, { tag: member.user.tag });
   res.json({ ok: true });
 }));
 app.post("/api/channels", dashboardAuth, dWrap(async (req, res) => {
-  const guild = dGuild(dGid(req));
+  const gid = dGid(req);
+  const guild = dGuild(gid);
+  const name = String(req.body?.name || "").trim().slice(0, 100);
+  if (!name) throw dErr(400, "اكتب اسم القناة أولاً");
   const types = { text: ChannelType.GuildText, voice: ChannelType.GuildVoice, category: ChannelType.GuildCategory };
-  const channel = await guild.channels.create({ name: String(req.body?.name || "new-channel").slice(0, 100), type: types[req.body?.type] ?? ChannelType.GuildText, parent: req.body?.parentId || undefined });
+  const channel = await guild.channels.create({ name, type: types[req.body?.type] ?? ChannelType.GuildText, parent: req.body?.parentId || undefined });
+  dAudit(gid, "channel_create", channel.id, { name: channel.name, type: req.body?.type || "text" });
   res.json({ ok: true, id: channel.id, name: channel.name });
 }));
-app.delete("/api/channels/:id", dashboardAuth, dWrap(async (req, res) => {
-  const guild = dGuild(dGid(req));
-  const channel = guild.channels.cache.get(req.params.id);
-  if (!channel) throw new Error("القناة غير موجودة");
-  await channel.delete("Dashboard");
-  res.json({ ok: true });
-}));
 app.post("/api/roles", dashboardAuth, dWrap(async (req, res) => {
-  const guild = dGuild(dGid(req));
-  const role = await guild.roles.create({ name: String(req.body?.name || "new-role").slice(0, 100), color: req.body?.color || undefined, hoist: !!req.body?.hoist, mentionable: !!req.body?.mentionable });
+  const gid = dGid(req);
+  const guild = dGuild(gid);
+  const name = String(req.body?.name || "").trim().slice(0, 100);
+  if (!name) throw dErr(400, "اكتب اسم الرتبة أولاً");
+  const color = /^#[0-9a-f]{6}$/i.test(String(req.body?.color || "")) ? req.body.color : undefined;
+  const role = await guild.roles.create({ name, color, hoist: !!req.body?.hoist, mentionable: !!req.body?.mentionable });
+  dAudit(gid, "role_create", role.id, { name: role.name });
   res.json({ ok: true, id: role.id, name: role.name });
 }));
-app.delete("/api/roles/:id", dashboardAuth, dWrap(async (req, res) => {
-  const guild = dGuild(dGid(req));
-  const role = guild.roles.cache.get(req.params.id);
-  if (!role) throw new Error("الرتبة غير موجودة");
-  await role.delete("Dashboard");
-  res.json({ ok: true });
-}));
 app.post("/api/send/message", dashboardAuth, dWrap(async (req, res) => {
-  const guild = dGuild(dGid(req));
-  const channel = guild.channels.cache.get(req.body?.channelId);
-  if (!channel?.isTextBased()) throw new Error("قناة غير صالحة");
-  await channel.send(String(req.body?.content || "").slice(0, 2000));
+  const gid = dGid(req);
+  const guild = dGuild(gid);
+  const channel = guild.channels.cache.get(String(req.body?.channelId || ""));
+  if (!channel?.isTextBased() || channel.isThread?.()) throw dErr(400, "اختر قناة نصية صحيحة");
+  const content = String(req.body?.content || "").trim().slice(0, 2000);
+  if (!content) throw dErr(400, "اكتب الرسالة أولاً");
+  // No mass pings from the quick-send box; announcements have their own
+  // explicit mention option.
+  await channel.send({ content, allowedMentions: { parse: [] } });
+  dAudit(gid, "message_send", channel.id, { channelName: channel.name });
   res.json({ ok: true });
 }));
 
