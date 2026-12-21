@@ -3500,7 +3500,7 @@ function openAiAdapter(name, url, keyEnv, modelEnv, defaultModel, extraHeaders) 
     },
     async generate(state) {
       const body = { model: process.env[modelEnv] || defaultModel, messages: state.messages, max_tokens: AI_MAX_TOKENS };
-      if (name === "openrouter" && !process.env[modelEnv]) body.models = [defaultModel, "nvidia/nemotron-3.5-lightning:free", "google/gemma-4-31b-it:free", "openrouter/free"];
+      if (name === "openrouter" && !process.env[modelEnv]) body.models = [defaultModel, "nvidia/nemotron-3.5-lightning:free", "google/gemma-4-31b-it:free"];
       if (state.tools.length) { body.tools = state.tools; body.tool_choice = "auto"; }
       const response = await fetchWithTimeout(url, {
         method: "POST",
