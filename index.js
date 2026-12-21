@@ -1654,7 +1654,7 @@ client.on(Events.VoiceStateUpdate, async (oldState, newState) => {
         ]
       });
 
-      await newState.member.voice.setChannel(room).catch(() => {});
+      await newState.member?.voice?.setChannel(room).catch(() => {});
 
       setSetting(
         guild.id,
