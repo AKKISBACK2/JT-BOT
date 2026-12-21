@@ -3527,7 +3527,7 @@ function openAiAdapter(name, url, keyEnv, modelEnv, defaultModel, extraHeaders) 
 }
 
 const cerebrasAdapter = openAiAdapter("cerebras", "https://api.cerebras.ai/v1/chat/completions", "CEREBRAS_API_KEY", "CEREBRAS_MODEL", "llama-3.3-70b");
-const openrouterAdapter = openAiAdapter("openrouter", "https://openrouter.ai/api/v1/chat/completions", "OPENROUTER_API_KEY", "OPENROUTER_MODEL", "openrouter/free", { "x-title": "JT-BOT" });
+const openrouterAdapter = openAiAdapter("openrouter", "https://openrouter.ai/api/v1/chat/completions", "OPENROUTER_API_KEY", "OPENROUTER_MODEL", "z-ai/glm-5.3:free", { "x-title": "JT-BOT" });
 
 const geminiAdapter = {
   name: "gemini",
