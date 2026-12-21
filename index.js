@@ -3460,7 +3460,7 @@ const groqAdapter = {
   async generate(state) {
     const body = { model: GROQ_MODEL, messages: state.messages, max_completion_tokens: AI_MAX_TOKENS };
     if (state.tools.length) { body.tools = state.tools; body.tool_choice = "auto"; }
-    if (GROQ_MODEL.includes("gpt-oss")) body.reasoning_effort = "low";
+    if (GROQ_MODEL.includes("gpt-oss")) body.reasoning_effort = "medium";
     const response = await fetchWithTimeout("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${process.env.GROQ_API_KEY}` },
@@ -4444,13 +4444,14 @@ function aiActionContext(ctx) {
     "تستطيع إنشاء صور وبنرات بالذكاء الاصطناعي وإرسالها في القنوات، وإنشاء إيموجيات وستيكرات جديدة للسيرفر من وصف أو رابط صورة. إذا أرفق المستخدم صورة أو وضع رابطاً أو طلب صورة/أيقونة السيرفر فاستخدم تلك الصورة نفسها للإيموجي/الستيكر ولا تولّد بديلاً عنها ولا تصفها من عندك. عند طلب صورة أو بنر أو إيموجي أو ستيكر استخدم الأداة المناسبة مباشرة واكتب وصف الخلفية بالإنجليزية مفصلاً وبدون نص. إذا طلب كلمة عربية داخل الصورة (مثل تذاكر) مرّرها في overlay_text فقط ولا تضعها في وصف الخلفية.",
     "تستطيع إرسال رسائل خاصة DM للأعضاء بأداة send_dm عندما يطلب الطالب أن تقول لشخص شيئاً في الخاص، ونشر إعلانات منسقة، وإنشاء تصويتات، وتغيير وصف القنوات، وفصل الأعضاء من الرومات الصوتية، وعرض إحصائيات السيرفر. لا تقل إنك لا تستطيع إرسال رسائل خاصة؛ استخدم الأداة.",
     "تستطيع أيضاً تشغيل الألعاب (start_mafia و start_game) وإرسال لوحات البوت وإدارة العملات والتحذيرات بنفسك. لا تطلب من المستخدم أن يكتب أمر سلاش مثل /mafia؛ نفّذ طلبه مباشرة بالأداة المناسبة، ولا تقل إنك لا تستطيع إذا كانت هناك أداة تناسب الطلب.",
+    "إذا كان الطلب فيه عدة أشياء، نفّذها كلها واحداً بعد الآخر في نفس الرد ولا تتوقف بعد أول أداة ولا ترد قبل إكمال كل ما طلبه. رتّب الخطوات: الرتب قبل القنوات الخاصة بها، والفئة قبل قنواتها، واستخدم نتائج الأدوات السابقة (الأسماء والمعرّفات) في الخطوات التالية بدل التخمين أو التكرار. إذا وجدت العنصر موجوداً أصلاً فلا تنشئ نسخة ثانية.",
     "لا تدّعِ تنفيذ شيء لم تنفذه فعلاً؛ اعتمد على نتيجة الأداة. وعند سؤاله عن رتبته استخدم get_member_info."
   ].join("\n");
 }
 
 async function runToolLoop(adapter, system, history, userText, tools, ctx, performed) {
   const state = adapter.start(system, history, userText, tools);
-  for (let step = 0; step < 6; step++) {
+  for (let step = 0; step < 15; step++) {
     const output = await adapter.generate(state);
     if (!output.calls.length) {
       if (!output.text) throw new Error(`${adapter.name} returned no text`);
