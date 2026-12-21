@@ -136,10 +136,20 @@ aside.pv h3{margin:0 0 14px;font-size:15px;color:var(--p3)}
   </form>
 </section>
 
+<section id="picker" class="hidden">
+  <div class="lbox" style="max-width:640px">
+    <div class="logo">💜</div>
+    <h1>اختر السيرفر</h1>
+    <p>اختر السيرفر اللي تبي تديره من اللوحة.</p>
+    <div id="guildList" style="display:grid;gap:12px;margin-top:16px"></div>
+    <p id="pickerErr" class="mut" style="margin:12px 0 0"></p>
+  </div>
+</section>
+
 <div id="app" class="hidden">
   <aside class="nav" id="nav"></aside>
   <main>
-    <div class="top"><h2 id="title"></h2><div class="badge"><i></i><span id="gname">متصل</span> <button class="btn ghost sm" id="logout">تسجيل الخروج</button></div></div>
+    <div class="top"><h2 id="title"></h2><div class="badge"><i></i><span id="gname">متصل</span> <button class="btn ghost sm" id="switchGuild">تغيير السيرفر</button> <button class="btn ghost sm" id="logout">تسجيل الخروج</button></div></div>
     <div id="view"></div>
   </main>
   <aside class="pv"><h3>معاينة ديسكورد المباشرة</h3><div id="pv"></div></aside>
@@ -151,7 +161,7 @@ aside.pv h3{margin:0 0 14px;font-size:15px;color:var(--p3)}
 <script>
 const BANNER = 'https://i.imgur.com/QFcF3WQ.gif';
 const FOOTER = 'JT-BOT \u2022 PREMIUM SYSTEM';
-const S = { api: '', token: '', info: null, settings: {}, view: 'overview' };
+const S = { api: '', token: '', info: null, settings: {}, view: 'overview', guildId: '' };
 
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -170,6 +180,7 @@ function toast(msg, bad) {
 }
 
 async function api(path, method, body) {
+  if (S.guildId && !path.startsWith('/guilds')) path += (path.includes('?') ? '&' : '?') + 'guildId=' + encodeURIComponent(S.guildId);
   const res = await fetch(S.api.replace(/\/+$/, '') + '/api' + path, {
     method: method || 'GET',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + S.token },
@@ -654,8 +665,32 @@ async function render(name) {
   bindPreview();
 }
 
+async function showPicker() {
+  $('#login').classList.add('hidden');
+  $('#app').classList.add('hidden');
+  $('#picker').classList.remove('hidden');
+  const list = $('#guildList');
+  list.innerHTML = '<p class="mut">جارٍ تحميل السيرفرات...</p>';
+  try {
+    const d = await api('/guilds');
+    const guilds = d.guilds || [];
+    if (!guilds.length) { list.innerHTML = '<p class="mut">البوت مو موجود في أي سيرفر بعد.</p>'; return; }
+    list.innerHTML = guilds.map((g) => '<button class="btn ghost" data-guild="' + esc(g.id) + '" style="display:flex;align-items:center;gap:14px;text-align:right;padding:14px 18px">' +
+      (g.icon ? '<img src="' + esc(g.icon) + '" alt="" style="width:52px;height:52px;border-radius:50%">' : '<span style="width:52px;height:52px;border-radius:50%;background:#7c3aed;display:grid;place-items:center;font-size:22px">💜</span>') +
+      '<span><b style="font-size:18px">' + esc(g.name) + '</b><br><small class="mut">' + esc(g.memberCount) + ' عضو</small></span></button>').join('');
+    list.querySelectorAll('[data-guild]').forEach((b) => b.addEventListener('click', () => {
+      S.guildId = b.dataset.guild;
+      store.set('jb_guild', S.guildId);
+      enter();
+    }));
+  } catch (e) {
+    $('#pickerErr').textContent = 'تعذر تحميل السيرفرات: ' + e.message;
+  }
+}
+
 async function enter() {
   $('#login').classList.add('hidden');
+  $('#picker').classList.add('hidden');
   $('#app').classList.remove('hidden');
   $('#nav').innerHTML = '<div class="brand"><span class="logo">💜</span><span>JT-BOT<small>PREMIUM SYSTEM</small></span></div>' + VIEWS.map((v) => '<button data-v="' + v[0] + '">' + v[1] + ' ' + v[2] + '</button>').join('');
   document.querySelectorAll('#nav button').forEach((b) => b.addEventListener('click', () => render(b.dataset.v)));
@@ -664,6 +699,7 @@ async function enter() {
   render('overview');
 }
 
+document.addEventListener('click', (e) => { if (e.target && e.target.id === 'switchGuild') showPicker(); });
 $('#loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const o = collect(e.target);
@@ -674,7 +710,7 @@ $('#loginForm').addEventListener('submit', async (e) => {
     await api('/settings');
     store.set('jb_api', S.api);
     store.set('jb_token', S.token);
-    enter();
+    showPicker();
   } catch (err) {
     $('#loginErr').textContent = 'تعذر الدخول: ' + err.message;
   }
@@ -692,7 +728,7 @@ $('#logout').addEventListener('click', () => {
   if (t) {
     S.api = a || location.origin;
     S.token = t;
-    api('/settings').then(enter).catch(() => { $('#loginForm [name=token]').value = ''; });
+    api('/settings').then(showPicker).catch(() => { $('#loginForm [name=token]').value = ''; });
   }
 })();
 </script>
