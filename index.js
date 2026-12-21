@@ -3485,6 +3485,50 @@ const groqAdapter = {
   }
 };
 
+function openAiAdapter(name, url, keyEnv, modelEnv, defaultModel, extraHeaders) {
+  return {
+    name,
+    start(system, history, userText, tools) {
+      return {
+        tools: tools.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters || { type: "object", properties: {} } } })),
+        messages: [
+          { role: "system", content: system },
+          ...history.map(m => ({ role: m.role === "model" ? "assistant" : "user", content: m.content })),
+          { role: "user", content: userText }
+        ]
+      };
+    },
+    async generate(state) {
+      const body = { model: process.env[modelEnv] || defaultModel, messages: state.messages, max_tokens: AI_MAX_TOKENS };
+      if (state.tools.length) { body.tools = state.tools; body.tool_choice = "auto"; }
+      const response = await fetchWithTimeout(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${process.env[keyEnv]}`, ...(extraHeaders || {}) },
+        body: JSON.stringify(body)
+      }, 90000);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(`${name} ${response.status}: ${data?.error?.message || "request failed"}`);
+      const message = data?.choices?.[0]?.message;
+      if (!message) throw new Error(`${name} empty response`);
+      state.messages.push(message);
+      const calls = (message.tool_calls || []).map(c => {
+        let args = {};
+        try { args = JSON.parse(c.function?.arguments || "{}"); } catch { args = {}; }
+        return { id: c.id, name: c.function?.name, args };
+      });
+      return { text: String(message.content || "").trim(), calls };
+    },
+    addResults(state, results) {
+      for (const { call, result } of results) {
+        state.messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result).slice(0, 6000) });
+      }
+    }
+  };
+}
+
+const cerebrasAdapter = openAiAdapter("cerebras", "https://api.cerebras.ai/v1/chat/completions", "CEREBRAS_API_KEY", "CEREBRAS_MODEL", "llama-3.3-70b");
+const openrouterAdapter = openAiAdapter("openrouter", "https://openrouter.ai/api/v1/chat/completions", "OPENROUTER_API_KEY", "OPENROUTER_MODEL", "deepseek/deepseek-chat-v3-0324:free", { "x-title": "JT-BOT" });
+
 const geminiAdapter = {
   name: "gemini",
   start(system, history, userText, tools) {
@@ -3536,9 +3580,11 @@ const geminiAdapter = {
 
 function aiProviders() {
   const list = [];
-  if (process.env.GROQ_API_KEY) list.push(groqAdapter);
   if (process.env.GEMINI_API_KEY) list.push(geminiAdapter);
-  if (process.env.AI_PROVIDER === "gemini") list.reverse();
+  if (process.env.CEREBRAS_API_KEY) list.push(cerebrasAdapter);
+  if (process.env.OPENROUTER_API_KEY) list.push(openrouterAdapter);
+  if (process.env.GROQ_API_KEY) list.push(groqAdapter);
+  if (process.env.AI_PROVIDER === "groq") list.reverse();
   return list;
 }
 
