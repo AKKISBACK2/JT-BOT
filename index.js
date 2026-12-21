@@ -2028,6 +2028,61 @@ app.get("/api/guild-info", dashboardAuth, dWrap(async (req, res) => {
   });
 }));
 
+app.get("/api/members", dashboardAuth, dWrap(async (req, res) => {
+  const guild = dGuild(dGid(req));
+  await guild.members.fetch().catch(() => {});
+  res.json({ ok: true, members: guild.members.cache.map(m => ({ id: m.id, name: m.displayName, tag: m.user.tag, bot: m.user.bot, avatar: m.user.displayAvatarURL(), roles: m.roles.cache.map(r => r.id) })) });
+}));
+app.post("/api/members/:id/role", dashboardAuth, dWrap(async (req, res) => {
+  const guild = dGuild(dGid(req));
+  const member = await guild.members.fetch(req.params.id);
+  if (req.body?.remove) await member.roles.remove(req.body.roleId); else await member.roles.add(req.body.roleId);
+  res.json({ ok: true });
+}));
+app.post("/api/members/:id/action", dashboardAuth, dWrap(async (req, res) => {
+  const guild = dGuild(dGid(req));
+  const member = await guild.members.fetch(req.params.id);
+  const action = req.body?.action;
+  if (action === "kick") await member.kick(req.body?.reason || "Dashboard");
+  else if (action === "ban") await member.ban({ reason: req.body?.reason || "Dashboard" });
+  else if (action === "timeout") await member.timeout((Number(req.body?.minutes) || 10) * 60000, req.body?.reason || "Dashboard");
+  else if (action === "untimeout") await member.timeout(null);
+  else throw new Error("إجراء غير معروف");
+  res.json({ ok: true });
+}));
+app.post("/api/channels", dashboardAuth, dWrap(async (req, res) => {
+  const guild = dGuild(dGid(req));
+  const types = { text: ChannelType.GuildText, voice: ChannelType.GuildVoice, category: ChannelType.GuildCategory };
+  const channel = await guild.channels.create({ name: String(req.body?.name || "new-channel").slice(0, 100), type: types[req.body?.type] ?? ChannelType.GuildText, parent: req.body?.parentId || undefined });
+  res.json({ ok: true, id: channel.id, name: channel.name });
+}));
+app.delete("/api/channels/:id", dashboardAuth, dWrap(async (req, res) => {
+  const guild = dGuild(dGid(req));
+  const channel = guild.channels.cache.get(req.params.id);
+  if (!channel) throw new Error("القناة غير موجودة");
+  await channel.delete("Dashboard");
+  res.json({ ok: true });
+}));
+app.post("/api/roles", dashboardAuth, dWrap(async (req, res) => {
+  const guild = dGuild(dGid(req));
+  const role = await guild.roles.create({ name: String(req.body?.name || "new-role").slice(0, 100), color: req.body?.color || undefined, hoist: !!req.body?.hoist, mentionable: !!req.body?.mentionable });
+  res.json({ ok: true, id: role.id, name: role.name });
+}));
+app.delete("/api/roles/:id", dashboardAuth, dWrap(async (req, res) => {
+  const guild = dGuild(dGid(req));
+  const role = guild.roles.cache.get(req.params.id);
+  if (!role) throw new Error("الرتبة غير موجودة");
+  await role.delete("Dashboard");
+  res.json({ ok: true });
+}));
+app.post("/api/send/message", dashboardAuth, dWrap(async (req, res) => {
+  const guild = dGuild(dGid(req));
+  const channel = guild.channels.cache.get(req.body?.channelId);
+  if (!channel?.isTextBased()) throw new Error("قناة غير صالحة");
+  await channel.send(String(req.body?.content || "").slice(0, 2000));
+  res.json({ ok: true });
+}));
+
 app.get("/api/settings", dashboardAuth, dWrap(async (req, res) => {
   res.json({ ok: true, settings: dSettings(dGid(req)) });
 }));
